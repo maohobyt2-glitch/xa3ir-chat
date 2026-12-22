@@ -10,15 +10,35 @@ SupabaseClient get db => Supabase.instance.client;
 String get me => db.auth.currentUser!.id;
 const colors = [0xFF6750A4, 0xFF00796B, 0xFFC62828, 0xFF1565C0, 0xFFEF6C00, 0xFF37474F];
 
+// اسم المستخدم يُحوَّل داخلياً إلى بريد، لأن Supabase يطلب بريداً
+const userDomain = '@users.xa3ir.app';
+
+ThemeData theme(Brightness b) => ThemeData(
+      colorSchemeSeed: const Color(0xFF0E9F8E),
+      brightness: b,
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
+      ),
+    );
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
   runApp(MaterialApp(
     title: 'xa3ir chat',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xFF6750A4)),
-    darkTheme: ThemeData(colorSchemeSeed: const Color(0xFF6750A4), brightness: Brightness.dark),
-    builder: (_, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+    theme: theme(Brightness.light),
+    darkTheme: theme(Brightness.dark),
+    builder: (context, child) => ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Directionality(textDirection: TextDirection.rtl, child: child!),
+        ),
+      ),
+    ),
     home: StreamBuilder(
       stream: db.auth.onAuthStateChange,
       builder: (_, __) => db.auth.currentSession == null ? const Login() : const Home(),
@@ -56,18 +76,30 @@ class Login extends StatefulWidget {
 }
 
 class _LoginState extends State<Login> {
-  final name = TextEditingController(), email = TextEditingController(), pass = TextEditingController();
-  bool signUp = false;
+  final user = TextEditingController(), pass = TextEditingController();
+  bool signUp = false, hide = true;
 
   Future<void> submit() async {
+    final u = user.text.trim().toLowerCase();
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u)) {
+      toast(context, 'اسم المستخدم: 3 إلى 20 من الحروف اللاتينية والأرقام و _');
+      return;
+    }
     try {
       if (signUp) {
-        await db.auth.signUp(email: email.text.trim(), password: pass.text, data: {'name': name.text.trim()});
+        await db.auth.signUp(email: '$u$userDomain', password: pass.text, data: {'name': u});
       } else {
-        await db.auth.signInWithPassword(email: email.text.trim(), password: pass.text);
+        await db.auth.signInWithPassword(email: '$u$userDomain', password: pass.text);
       }
     } on AuthException catch (e) {
-      if (mounted) toast(context, e.message);
+      if (!mounted) return;
+      toast(
+          context,
+          e.message.contains('Invalid login')
+              ? 'اسم المستخدم أو كلمة المرور غير صحيحة'
+              : e.message.contains('already registered')
+                  ? 'اسم المستخدم محجوز'
+                  : e.message);
     }
   }
 
@@ -79,12 +111,35 @@ class _LoginState extends State<Login> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 360),
               child: Column(children: [
+                Icon(Icons.forum_rounded, size: 72, color: Theme.of(context).colorScheme.primary),
                 Text('xa3ir chat', style: Theme.of(context).textTheme.headlineLarge),
-                if (signUp) TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
-                TextField(controller: email, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
-                TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور')),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: user,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.alternate_email)),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: pass,
+                  obscureText: hide,
+                  textDirection: TextDirection.ltr,
+                  onSubmitted: (_) => submit(),
+                  decoration: InputDecoration(
+                    labelText: 'كلمة المرور',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      tooltip: 'إظهار كلمة المرور',
+                      icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
+                      onPressed: () => setState(() => hide = !hide),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 16),
-                FilledButton(onPressed: submit, child: Text(signUp ? 'إنشاء حساب' : 'دخول')),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: submit, child: Text(signUp ? 'إنشاء حساب' : 'دخول')),
+                ),
                 TextButton(
                   onPressed: () => setState(() => signUp = !signUp),
                   child: Text(signUp ? 'لدي حساب' : 'حساب جديد'),
@@ -196,7 +251,9 @@ class _HomeState extends State<Home> {
                     .toList();
                 return ListView.builder(
                   itemCount: list.length,
-                  itemBuilder: (_, i) => ListTile(
+                  itemBuilder: (_, i) => Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
                     leading: Avatar(list[i]),
                     title: nameOf(list[i]),
                     subtitle: Text(list[i]['bio']),
@@ -206,7 +263,7 @@ class _HomeState extends State<Home> {
                           MaterialPageRoute(builder: (_) => Chat(list[i], mine['is_developer'] == true)));
                       setState(() => users = load());
                     },
-                  ),
+                  )),
                 );
               },
             ),
@@ -231,6 +288,29 @@ class _ChatState extends State<Chat> {
       .eq('chat_id', ([me, widget.other['id'] as String]..sort()).join('_'))
       .order('created_at')
       .limit(200);
+
+  Widget bubble(Map<String, dynamic> m) {
+    final mine = m['sender'] == me;
+    final c = Theme.of(context).colorScheme;
+    final t = DateTime.parse(m['created_at']).toLocal();
+    const r = Radius.circular(18), tail = Radius.circular(4);
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      padding: const EdgeInsets.all(10),
+      constraints: const BoxConstraints(maxWidth: 320),
+      decoration: BoxDecoration(
+        color: mine ? c.primaryContainer : c.surfaceContainerHighest,
+        borderRadius: BorderRadiusDirectional.only(
+            topStart: r, topEnd: r, bottomStart: mine ? tail : r, bottomEnd: mine ? r : tail),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+        m['image'] == null
+            ? Text(m['body'])
+            : ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220)),
+        Text('${t.hour}:${t.minute.toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.labelSmall),
+      ]),
+    );
+  }
 
   Future<void> toggleBan() async {
     final ban = widget.other['banned'] != true;
@@ -302,15 +382,7 @@ class _ChatState extends State<Chat> {
                       alignment: m[i]['sender'] == me
                           ? AlignmentDirectional.centerStart
                           : AlignmentDirectional.centerEnd,
-                      child: Card(
-                        color: m[i]['sender'] == me ? Theme.of(context).colorScheme.primaryContainer : null,
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: m[i]['image'] == null
-                              ? Text(m[i]['body'])
-                              : Image.network(m[i]['image'], width: 220),
-                        ),
-                      ),
+                      child: bubble(m[i]),
                     ),
                   );
                 },
@@ -396,13 +468,17 @@ class _ProfileState extends State<Profile> {
             : ListView(padding: const EdgeInsets.all(24), children: [
                 if (p!['cover_url'] != null)
                   Image.network(p!['cover_url'], height: 120, fit: BoxFit.cover),
-                Center(child: Avatar(p!)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Center(child: Transform.scale(scale: 2.2, child: Avatar(p!))),
+                ),
                 Wrap(alignment: WrapAlignment.center, children: [
                   TextButton(onPressed: () => change('avatar_url'), child: const Text('تغيير الصورة')),
                   TextButton(onPressed: () => change('cover_url'), child: const Text('تغيير الغلاف')),
                 ]),
                 Center(child: nameOf(p!)),
                 TextField(controller: name, maxLength: 30, decoration: const InputDecoration(labelText: 'الاسم')),
+                const SizedBox(height: 8),
                 TextField(controller: bio, maxLength: 150, decoration: const InputDecoration(labelText: 'النبذة')),
                 const Text('لون البروفايل'),
                 picker('color'),
