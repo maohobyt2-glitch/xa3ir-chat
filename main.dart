@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:image_picker/image_picker.dart';
 
 // ضع هنا بيانات مشروعك من Supabase
-const supabaseUrl = 'YOUR_SUPABASE_URL';
-const supabaseKey = 'YOUR_PUBLISHABLE_KEY';
+const supabaseUrl = 'https://lzrocesonykqnppqkedn.supabase.co';
+const supabaseKey = 'sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf';
 
 SupabaseClient get db => Supabase.instance.client;
 String get me => db.auth.currentUser!.id;
@@ -27,6 +28,26 @@ Future<void> main() async {
 
 void toast(BuildContext c, String text) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(text)));
+
+Future<String?> pickAndUpload(BuildContext context) async {
+  try {
+    final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1280, imageQuality: 70);
+    if (f == null) return null;
+    final bytes = await f.readAsBytes();
+    final ext = f.name.split('.').last.toLowerCase();
+    final type = const {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp', 'gif': 'image/gif'}[ext];
+    if (type == null || bytes.length > 2 * 1024 * 1024) {
+      if (context.mounted) toast(context, 'اختر صورة (jpg, png, webp, gif) أصغر من 2 ميغابايت');
+      return null;
+    }
+    final path = '$me/${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await db.storage.from('media').uploadBinary(path, bytes, fileOptions: FileOptions(contentType: type));
+    return db.storage.from('media').getPublicUrl(path);
+  } catch (_) {
+    if (context.mounted) toast(context, 'تعذر رفع الصورة');
+    return null;
+  }
+}
 
 class Login extends StatefulWidget {
   const Login({super.key});
@@ -96,7 +117,8 @@ class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
     final circle = CircleAvatar(
       backgroundColor: Color(widget.p['color']),
       foregroundColor: Colors.white,
-      child: Text((widget.p['name'] as String).characters.first),
+      backgroundImage: widget.p['avatar_url'] == null ? null : NetworkImage(widget.p['avatar_url']),
+      child: widget.p['avatar_url'] == null ? Text((widget.p['name'] as String).characters.first) : null,
     );
     if (widget.p['is_developer'] != true) return circle;
     return Stack(alignment: Alignment.center, children: [
@@ -231,6 +253,16 @@ class _ChatState extends State<Chat> {
     }
   }
 
+  Future<void> sendImage() async {
+    final url = await pickAndUpload(context);
+    if (url == null) return;
+    try {
+      await db.from('messages').insert({'receiver': widget.other['id'], 'body': '', 'image': url});
+    } catch (_) {
+      if (mounted) toast(context, 'لم تُرسل الصورة');
+    }
+  }
+
   Future<void> send() async {
     final text = input.text.trim();
     if (text.isEmpty) return;
@@ -255,6 +287,8 @@ class _ChatState extends State<Chat> {
         ]),
         body: SafeArea(
           child: Column(children: [
+            if (widget.other['cover_url'] != null)
+              Image.network(widget.other['cover_url'], height: 90, width: double.infinity, fit: BoxFit.cover),
             Expanded(
               child: StreamBuilder(
                 stream: stream,
@@ -270,7 +304,12 @@ class _ChatState extends State<Chat> {
                           : AlignmentDirectional.centerEnd,
                       child: Card(
                         color: m[i]['sender'] == me ? Theme.of(context).colorScheme.primaryContainer : null,
-                        child: Padding(padding: const EdgeInsets.all(10), child: Text(m[i]['body'])),
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: m[i]['image'] == null
+                              ? Text(m[i]['body'])
+                              : Image.network(m[i]['image'], width: 220),
+                        ),
                       ),
                     ),
                   );
@@ -280,6 +319,7 @@ class _ChatState extends State<Chat> {
             Padding(
               padding: const EdgeInsets.all(8),
               child: Row(children: [
+                IconButton(tooltip: 'صورة', icon: const Icon(Icons.image), onPressed: sendImage),
                 Expanded(
                   child: TextField(
                     controller: input,
@@ -333,6 +373,8 @@ class _ProfileState extends State<Profile> {
         'name': name.text.trim(),
         'bio': bio.text.trim(),
         'color': p!['color'],
+        'avatar_url': p!['avatar_url'],
+        'cover_url': p!['cover_url'],
         'name_color': p!['name_color'],
       }).eq('id', me);
       if (mounted) Navigator.pop(context);
@@ -341,13 +383,24 @@ class _ProfileState extends State<Profile> {
     }
   }
 
+  Future<void> change(String key) async {
+    final url = await pickAndUpload(context);
+    if (url != null && mounted) setState(() => p![key] = url);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('ملفي')),
         body: p == null
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.all(24), children: [
+                if (p!['cover_url'] != null)
+                  Image.network(p!['cover_url'], height: 120, fit: BoxFit.cover),
                 Center(child: Avatar(p!)),
+                Wrap(alignment: WrapAlignment.center, children: [
+                  TextButton(onPressed: () => change('avatar_url'), child: const Text('تغيير الصورة')),
+                  TextButton(onPressed: () => change('cover_url'), child: const Text('تغيير الغلاف')),
+                ]),
                 Center(child: nameOf(p!)),
                 TextField(controller: name, maxLength: 30, decoration: const InputDecoration(labelText: 'الاسم')),
                 TextField(controller: bio, maxLength: 150, decoration: const InputDecoration(labelText: 'النبذة')),
