@@ -1,0 +1,365 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+// ضع هنا بيانات مشروعك من Supabase
+const supabaseUrl = 'YOUR_SUPABASE_URL';
+const supabaseKey = 'YOUR_PUBLISHABLE_KEY';
+
+SupabaseClient get db => Supabase.instance.client;
+String get me => db.auth.currentUser!.id;
+const colors = [0xFF6750A4, 0xFF00796B, 0xFFC62828, 0xFF1565C0, 0xFFEF6C00, 0xFF37474F];
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
+  runApp(MaterialApp(
+    title: 'xa3ir chat',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(colorSchemeSeed: const Color(0xFF6750A4)),
+    darkTheme: ThemeData(colorSchemeSeed: const Color(0xFF6750A4), brightness: Brightness.dark),
+    builder: (_, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+    home: StreamBuilder(
+      stream: db.auth.onAuthStateChange,
+      builder: (_, __) => db.auth.currentSession == null ? const Login() : const Home(),
+    ),
+  ));
+}
+
+void toast(BuildContext c, String text) =>
+    ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(text)));
+
+class Login extends StatefulWidget {
+  const Login({super.key});
+  @override
+  State<Login> createState() => _LoginState();
+}
+
+class _LoginState extends State<Login> {
+  final name = TextEditingController(), email = TextEditingController(), pass = TextEditingController();
+  bool signUp = false;
+
+  Future<void> submit() async {
+    try {
+      if (signUp) {
+        await db.auth.signUp(email: email.text.trim(), password: pass.text, data: {'name': name.text.trim()});
+      } else {
+        await db.auth.signInWithPassword(email: email.text.trim(), password: pass.text);
+      }
+    } on AuthException catch (e) {
+      if (mounted) toast(context, e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Column(children: [
+                Text('xa3ir chat', style: Theme.of(context).textTheme.headlineLarge),
+                if (signUp) TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
+                TextField(controller: email, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+                TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور')),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: submit, child: Text(signUp ? 'إنشاء حساب' : 'دخول')),
+                TextButton(
+                  onPressed: () => setState(() => signUp = !signUp),
+                  child: Text(signUp ? 'لدي حساب' : 'حساب جديد'),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+// صورة البروفايل، مع إطار متحرك للمطور فقط
+class Avatar extends StatefulWidget {
+  final Map<String, dynamic> p;
+  const Avatar(this.p, {super.key});
+  @override
+  State<Avatar> createState() => _AvatarState();
+}
+
+class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
+  late final spin = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
+  @override
+  void dispose() {
+    spin.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final circle = CircleAvatar(
+      backgroundColor: Color(widget.p['color']),
+      foregroundColor: Colors.white,
+      child: Text((widget.p['name'] as String).characters.first),
+    );
+    if (widget.p['is_developer'] != true) return circle;
+    return Stack(alignment: Alignment.center, children: [
+      RotationTransition(
+        turns: spin,
+        child: Container(
+          width: 48,
+          height: 48,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: SweepGradient(colors: [Colors.amber, Colors.pink, Colors.cyan, Colors.amber]),
+          ),
+        ),
+      ),
+      circle,
+    ]);
+  }
+}
+
+Widget nameOf(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(
+        child: Text(p['name'],
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: p['name_color'] == null ? null : Color(p['name_color']))),
+      ),
+      if (p['is_developer'] == true)
+        const Padding(
+          padding: EdgeInsetsDirectional.only(start: 4),
+          child: Tooltip(message: 'المطور', child: Icon(Icons.verified, color: Colors.amber, size: 18)),
+        ),
+    ]);
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  String query = '';
+  late Future<List<Map<String, dynamic>>> users = load();
+  Future<List<Map<String, dynamic>>> load() => db.from('profiles').select().order('name');
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('xa3ir chat'), actions: [
+          IconButton(
+            tooltip: 'ملفي',
+            icon: const Icon(Icons.person),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Profile()));
+              setState(() => users = load());
+            },
+          ),
+          IconButton(tooltip: 'خروج', icon: const Icon(Icons.logout), onPressed: () => db.auth.signOut()),
+        ]),
+        body: Column(children: [
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: TextField(
+              decoration: const InputDecoration(hintText: 'ابحث عن مستخدم', prefixIcon: Icon(Icons.search)),
+              onChanged: (v) => setState(() => query = v.toLowerCase()),
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder(
+              future: users,
+              builder: (context, s) {
+                if (s.hasError) return const Center(child: Text('تعذر التحميل، تحقق من الاتصال'));
+                if (!s.hasData) return const Center(child: CircularProgressIndicator());
+                final mine = s.data!.firstWhere((p) => p['id'] == me);
+                if (mine['banned'] == true) return const Center(child: Text('تم حظر حسابك'));
+                final list = s.data!
+                    .where((p) => p['id'] != me && p['name'].toLowerCase().contains(query))
+                    .toList();
+                return ListView.builder(
+                  itemCount: list.length,
+                  itemBuilder: (_, i) => ListTile(
+                    leading: Avatar(list[i]),
+                    title: nameOf(list[i]),
+                    subtitle: Text(list[i]['bio']),
+                    trailing: list[i]['banned'] == true ? const Icon(Icons.block, color: Colors.red) : null,
+                    onTap: () async {
+                      await Navigator.push(context,
+                          MaterialPageRoute(builder: (_) => Chat(list[i], mine['is_developer'] == true)));
+                      setState(() => users = load());
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ]),
+      );
+}
+
+class Chat extends StatefulWidget {
+  final Map<String, dynamic> other;
+  final bool admin;
+  const Chat(this.other, this.admin, {super.key});
+  @override
+  State<Chat> createState() => _ChatState();
+}
+
+class _ChatState extends State<Chat> {
+  final input = TextEditingController();
+  late final stream = db
+      .from('messages')
+      .stream(primaryKey: ['id'])
+      .eq('chat_id', ([me, widget.other['id'] as String]..sort()).join('_'))
+      .order('created_at')
+      .limit(200);
+
+  Future<void> toggleBan() async {
+    final ban = widget.other['banned'] != true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(ban ? 'حظر هذا الحساب؟' : 'رفع الحظر؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('تأكيد')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await db.rpc('set_ban', params: {'target': widget.other['id'], 'value': ban});
+      if (mounted) setState(() => widget.other['banned'] = ban);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر تنفيذ العملية');
+    }
+  }
+
+  Future<void> send() async {
+    final text = input.text.trim();
+    if (text.isEmpty) return;
+    input.clear();
+    try {
+      await db.from('messages').insert({'receiver': widget.other['id'], 'body': text});
+    } catch (_) {
+      input.text = text;
+      if (mounted) toast(context, 'لم تُرسل الرسالة، حاول مجدداً');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: nameOf(widget.other), actions: [
+          if (widget.admin && widget.other['is_developer'] != true)
+            IconButton(
+              tooltip: widget.other['banned'] == true ? 'رفع الحظر' : 'حظر',
+              icon: Icon(widget.other['banned'] == true ? Icons.lock_open : Icons.block),
+              onPressed: toggleBan,
+            ),
+        ]),
+        body: SafeArea(
+          child: Column(children: [
+            Expanded(
+              child: StreamBuilder(
+                stream: stream,
+                builder: (_, s) {
+                  if (s.hasError) return const Center(child: Text('انقطع الاتصال، أعد فتح المحادثة'));
+                  final m = s.data ?? [];
+                  return ListView.builder(
+                    reverse: true,
+                    itemCount: m.length,
+                    itemBuilder: (_, i) => Align(
+                      alignment: m[i]['sender'] == me
+                          ? AlignmentDirectional.centerStart
+                          : AlignmentDirectional.centerEnd,
+                      child: Card(
+                        color: m[i]['sender'] == me ? Theme.of(context).colorScheme.primaryContainer : null,
+                        child: Padding(padding: const EdgeInsets.all(10), child: Text(m[i]['body'])),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: input,
+                    onSubmitted: (_) => send(),
+                    decoration: const InputDecoration(hintText: 'اكتب رسالة'),
+                  ),
+                ),
+                IconButton(tooltip: 'إرسال', icon: const Icon(Icons.send), onPressed: send),
+              ]),
+            ),
+          ]),
+        ),
+      );
+}
+
+class Profile extends StatefulWidget {
+  const Profile({super.key});
+  @override
+  State<Profile> createState() => _ProfileState();
+}
+
+class _ProfileState extends State<Profile> {
+  final name = TextEditingController(), bio = TextEditingController();
+  Map<String, dynamic>? p;
+
+  @override
+  void initState() {
+    super.initState();
+    db.from('profiles').select().eq('id', me).single().then((v) {
+      if (!mounted) return;
+      name.text = v['name'];
+      bio.text = v['bio'];
+      setState(() => p = v);
+    });
+  }
+
+  Widget picker(String key) => Wrap(spacing: 8, children: [
+        for (final c in colors)
+          InkWell(
+            onTap: () => setState(() => p![key] = c),
+            child: CircleAvatar(
+              backgroundColor: Color(c),
+              child: p![key] == c ? const Icon(Icons.check, color: Colors.white) : null,
+            ),
+          ),
+      ]);
+
+  Future<void> save() async {
+    try {
+      await db.from('profiles').update({
+        'name': name.text.trim(),
+        'bio': bio.text.trim(),
+        'color': p!['color'],
+        'name_color': p!['name_color'],
+      }).eq('id', me);
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر الحفظ: الاسم مطلوب (30 حرفاً) والنبذة حتى 150');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('ملفي')),
+        body: p == null
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(padding: const EdgeInsets.all(24), children: [
+                Center(child: Avatar(p!)),
+                Center(child: nameOf(p!)),
+                TextField(controller: name, maxLength: 30, decoration: const InputDecoration(labelText: 'الاسم')),
+                TextField(controller: bio, maxLength: 150, decoration: const InputDecoration(labelText: 'النبذة')),
+                const Text('لون البروفايل'),
+                picker('color'),
+                if (p!['is_developer'] == true) ...[
+                  const SizedBox(height: 16),
+                  const Text('لون الاسم (للمطور)'),
+                  picker('name_color'),
+                ],
+                const SizedBox(height: 24),
+                FilledButton(onPressed: save, child: const Text('حفظ')),
+              ]),
+      );
+}
