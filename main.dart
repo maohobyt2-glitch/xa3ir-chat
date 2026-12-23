@@ -96,15 +96,17 @@ class _LoginState extends State<Login> {
 
   Future<void> submit() async {
     final u = user.text.trim().toLowerCase();
-    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u)) {
-      toast(context, 'اسم المستخدم: 3 إلى 20 من الحروف اللاتينية والأرقام و _');
+    final isEmail = u.contains('@');
+    if (!isEmail && !RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u)) {
+      toast(context, 'اكتب بريداً، أو يوزر من 3 إلى 20 حرفاً لاتينياً أو رقماً أو _');
       return;
     }
+    final email = isEmail ? u : '$u$userDomain';
     try {
       if (signUp) {
-        await db.auth.signUp(email: '$u$userDomain', password: pass.text, data: {'name': u});
+        await db.auth.signUp(email: email, password: pass.text, data: {'name': u.split('@').first});
       } else {
-        await db.auth.signInWithPassword(email: '$u$userDomain', password: pass.text);
+        await db.auth.signInWithPassword(email: email, password: pass.text);
       }
     } on AuthException catch (e) {
       if (!mounted) return;
@@ -138,7 +140,7 @@ class _LoginState extends State<Login> {
                 TextField(
                   controller: user,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(labelText: 'اسم المستخدم', prefixIcon: Icon(Icons.alternate_email)),
+                  decoration: const InputDecoration(labelText: 'اليوزر أو البريد', prefixIcon: Icon(Icons.alternate_email)),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -181,7 +183,13 @@ class Avatar extends StatefulWidget {
 }
 
 class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
-  late final spin = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
+  late final AnimationController spin;
+  @override
+  void initState() {
+    super.initState();
+    spin = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
+  }
+
   @override
   void dispose() {
     spin.dispose();
@@ -196,7 +204,7 @@ class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
       backgroundImage: widget.p['avatar_url'] == null ? null : NetworkImage(widget.p['avatar_url']),
       child: widget.p['avatar_url'] == null ? Text((widget.p['name'] as String).characters.first) : null,
     );
-    if (widget.p['is_developer'] != true) return circle;
+    if (widget.p['is_developer'] != true || widget.p['ring'] == false) return circle;
     return Stack(alignment: Alignment.center, children: [
       RotationTransition(
         turns: spin,
@@ -227,6 +235,37 @@ Widget nameOf(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, chi
         ),
     ]);
 
+Future<List<String>?> pickUsers(BuildContext context, {TextEditingController? title}) async {
+  final people = await db.from('profiles').select('id,name').neq('id', me).order('name');
+  if (!context.mounted) return null;
+  final chosen = <String>{};
+  return showDialog<List<String>>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: title == null
+            ? const Text('إضافة أعضاء')
+            : TextField(controller: title, maxLength: 30, decoration: const InputDecoration(hintText: 'اسم المجموعة')),
+        content: SizedBox(
+          width: 320,
+          child: ListView(shrinkWrap: true, children: [
+            for (final p in people)
+              CheckboxListTile(
+                title: Text(p['name']),
+                value: chosen.contains(p['id']),
+                onChanged: (v) => set(() => v == true ? chosen.add(p['id']) : chosen.remove(p['id'])),
+              ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(c, chosen.toList()), child: const Text('تم')),
+        ],
+      ),
+    ),
+  );
+}
+
 class Home extends StatefulWidget {
   const Home({super.key});
   @override
@@ -236,20 +275,49 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   String query = '';
   late Future<List<Map<String, dynamic>>> users = load();
-  Future<List<Map<String, dynamic>>> load() => db.from('profiles').select().order('name');
+  Future<List<Map<String, dynamic>>> load() async {
+    final groups = await db.from('groups').select().order('name');
+    final people = await db.from('profiles').select().order('name');
+    final f = await db.from('follows').select().or('follower.eq.$me,followed.eq.$me');
+    final out = {for (final x in f) if (x['follower'] == me) x['followed']};
+    for (final p in people) {
+      p['friend'] = out.contains(p['id']) && f.any((x) => x['follower'] == p['id']);
+    }
+    return [
+      for (final g in groups) {...g, 'group': true, 'color': 0xFF6C5CE7, 'bio': 'مجموعة'},
+      ...people,
+    ];
+  }
+
+  Future<void> newGroup() async {
+    final title = TextEditingController();
+    final ids = await pickUsers(context, title: title);
+    if (ids == null) return;
+    try {
+      await db.rpc('create_group', params: {'title': title.text.trim(), 'users': ids});
+      if (mounted) setState(() => users = load());
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر إنشاء المجموعة، اكتب اسماً لها');
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
+        floatingActionButton: FloatingActionButton.extended(
+            onPressed: newGroup, icon: const Icon(Icons.group_add), label: const Text('مجموعة')),
         appBar: AppBar(title: const Text('xa3ir chat'), actions: [
-          IconButton(
-            tooltip: 'ملفي',
-            icon: const Icon(Icons.person),
-            onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Profile()));
+          IconButton(tooltip: 'التغريدات', icon: const Icon(Icons.dynamic_feed), onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Posts()));
               setState(() => users = load());
-            },
-          ),
-          IconButton(tooltip: 'خروج', icon: const Icon(Icons.logout), onPressed: () => db.auth.signOut()),
+          }),
+          IconButton(tooltip: 'ملفي', icon: const Icon(Icons.person), onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => ViewProfile(me)));
+              setState(() => users = load());
+          }),
+          IconButton(tooltip: 'الإعدادات', icon: const Icon(Icons.settings), onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Settings()));
+              setState(() => users = load());
+          }),
         ]),
         body: Column(children: [
           Padding(
@@ -280,11 +348,15 @@ class _HomeState extends State<Home> {
                       child: ListTile(
                     leading: Avatar(list[i]),
                     title: nameOf(list[i]),
-                    subtitle: Text(list[i]['bio'] == '' ? 'اضغط لبدء المحادثة' : list[i]['bio'], maxLines: 1),
+                    subtitle: Text(
+                        list[i]['friend'] == false ? 'ليس صديقاً بعد' : list[i]['bio'], maxLines: 1),
                     trailing: list[i]['banned'] == true ? const Icon(Icons.block, color: Colors.red) : null,
                     onTap: () async {
                       await Navigator.push(context,
-                          MaterialPageRoute(builder: (_) => Chat(list[i], mine['is_developer'] == true)));
+                          MaterialPageRoute(
+                              builder: (_) => list[i]['friend'] == false
+                                  ? ViewProfile(list[i]['id'])
+                                  : Chat(list[i], mine['is_developer'] == true)));
                       setState(() => users = load());
                     },
                   )),
@@ -306,10 +378,34 @@ class Chat extends StatefulWidget {
 
 class _ChatState extends State<Chat> {
   final input = TextEditingController();
+  bool get isGroup => widget.other['group'] == true;
+  Map<String, dynamic> get target => {isGroup ? 'group_id' : 'receiver': widget.other['id']};
+  Map<String, String> names = {};
+
+  @override
+  void initState() {
+    super.initState();
+    db.from('profiles').select('id,name').then((list) {
+      if (mounted) setState(() => names = {for (final p in list) p['id']: p['name']});
+    });
+  }
+
+  Future<void> addMembers() async {
+    final ids = await pickUsers(context);
+    if (ids == null) return;
+    try {
+      await db.rpc('add_members', params: {'g': widget.other['id'], 'users': ids});
+      if (mounted) toast(context, 'تمت الإضافة');
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت الإضافة');
+    }
+  }
+
   late final stream = db
       .from('messages')
       .stream(primaryKey: ['id'])
-      .eq('chat_id', ([me, widget.other['id'] as String]..sort()).join('_'))
+      .eq(isGroup ? 'group_id' : 'chat_id',
+          isGroup ? widget.other['id'] as String : ([me, widget.other['id'] as String]..sort()).join('_'))
       .order('created_at')
       .limit(200);
 
@@ -328,6 +424,8 @@ class _ChatState extends State<Chat> {
             topStart: r, topEnd: r, bottomStart: mine ? tail : r, bottomEnd: mine ? r : tail),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+        if (isGroup && !mine)
+          Text(names[m['sender']] ?? '', style: const TextStyle(color: mint, fontWeight: FontWeight.bold)),
         Theme(
           data: Theme.of(context).copyWith(
               textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: Colors.white))),
@@ -363,7 +461,7 @@ class _ChatState extends State<Chat> {
     final url = await pickAndUpload(context);
     if (url == null) return;
     try {
-      await db.from('messages').insert({'receiver': widget.other['id'], 'body': '', 'image': url});
+      await db.from('messages').insert({...target, 'body': '', 'image': url});
     } catch (_) {
       if (mounted) toast(context, 'لم تُرسل الصورة');
     }
@@ -396,11 +494,11 @@ class _ChatState extends State<Chat> {
       final path = '$me/${DateTime.now().millisecondsSinceEpoch}.m4a';
       await db.storage.from('media').upload(path, File(file), fileOptions: const FileOptions(contentType: 'audio/mp4'));
       await db.from('messages').insert(
-          {'receiver': widget.other['id'], 'body': '', 'audio': db.storage.from('media').getPublicUrl(path)});
-    } catch (_) {
+          {...target, 'body': '', 'audio': db.storage.from('media').getPublicUrl(path)});
+    } catch (e) {
       if (mounted) {
         setState(() => recording = false);
-        toast(context, 'تعذر إرسال التسجيل');
+        toast(context, 'تعذر إرسال التسجيل: $e');
       }
     }
   }
@@ -435,7 +533,7 @@ class _ChatState extends State<Chat> {
     if (text.isEmpty) return;
     input.clear();
     try {
-      await db.from('messages').insert({'receiver': widget.other['id'], 'body': secret ? '$secretMark$text' : text});
+      await db.from('messages').insert({...target, 'body': secret ? '$secretMark$text' : text});
     } catch (_) {
       input.text = text;
       if (mounted) toast(context, 'لم تُرسل الرسالة، حاول مجدداً');
@@ -445,13 +543,19 @@ class _ChatState extends State<Chat> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-          title: Row(children: [
+          title: InkWell(
+            onTap: isGroup
+                ? null
+                : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ViewProfile(widget.other['id']))),
+            child: Row(children: [
             Avatar(widget.other),
             const SizedBox(width: 10),
             Flexible(child: nameOf(widget.other)),
-          ]),
+          ])),
           actions: [
-          if (widget.admin && widget.other['is_developer'] != true)
+          if (isGroup && widget.other['owner'] == me)
+            IconButton(tooltip: 'إضافة أعضاء', icon: const Icon(Icons.person_add), onPressed: addMembers),
+          if (!isGroup && widget.admin && widget.other['is_developer'] != true)
             IconButton(
               tooltip: widget.other['banned'] == true ? 'رفع الحظر' : 'حظر',
               icon: Icon(widget.other['banned'] == true ? Icons.lock_open : Icons.block),
@@ -460,8 +564,6 @@ class _ChatState extends State<Chat> {
         ]),
         body: SafeArea(
           child: Column(children: [
-            if (widget.other['cover_url'] != null)
-              Image.network(widget.other['cover_url'], height: 90, width: double.infinity, fit: BoxFit.cover),
             Expanded(
               child: StreamBuilder(
                 stream: stream,
@@ -602,5 +704,234 @@ class _ProfileState extends State<Profile> {
                 const SizedBox(height: 24),
                 FilledButton(onPressed: save, child: const Text('حفظ')),
               ]),
+      );
+}
+
+class ViewProfile extends StatefulWidget {
+  final String id;
+  const ViewProfile(this.id, {super.key});
+  @override
+  State<ViewProfile> createState() => _ViewProfileState();
+}
+
+class _ViewProfileState extends State<ViewProfile> {
+  Map<String, dynamic>? p;
+  bool following = false, followsMe = false, admin = false;
+  int followers = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final v = await db.from('profiles').select().eq('id', widget.id).single();
+    final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
+    final f = await db.from('follows').select().or('follower.eq.${widget.id},followed.eq.${widget.id}');
+    if (!mounted) return;
+    setState(() {
+      p = v;
+      admin = mine['is_developer'] == true;
+      followers = f.where((x) => x['followed'] == widget.id).length;
+      following = f.any((x) => x['follower'] == me && x['followed'] == widget.id);
+      followsMe = f.any((x) => x['follower'] == widget.id && x['followed'] == me);
+    });
+  }
+
+  Future<void> toggle() async {
+    try {
+      following
+          ? await db.from('follows').delete().eq('follower', me).eq('followed', widget.id)
+          : await db.from('follows').insert({'followed': widget.id});
+      await load();
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت العملية');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(),
+        body: p == null
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(children: [
+                SizedBox(
+                  height: 250,
+                  child: Stack(children: [
+                    Container(
+                      height: 200,
+                      width: double.infinity,
+                      clipBehavior: Clip.antiAlias,
+                      decoration: const BoxDecoration(
+                          gradient: brand, borderRadius: BorderRadius.vertical(bottom: Radius.circular(28))),
+                      child: p!['cover_url'] == null ? null : Image.network(p!['cover_url'], fit: BoxFit.cover),
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: Container(
+                          width: 100,
+                          height: 100,
+                          decoration: const BoxDecoration(color: night, shape: BoxShape.circle),
+                          child: Center(child: Transform.scale(scale: 1.9, child: Avatar(p!))),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ),
+                Center(child: nameOf(p!)),
+                if (p!['bio'] != '') Center(child: Text(p!['bio'])),
+                Center(child: Text('المتابعون: $followers')),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: widget.id == me
+                      ? OutlinedButton.icon(
+                          icon: const Icon(Icons.edit),
+                          label: const Text('تعديل الملف'),
+                          onPressed: () async {
+                            await Navigator.push(context, MaterialPageRoute(builder: (_) => const Profile()));
+                            load();
+                          })
+                      : Column(children: [
+                          FilledButton(
+                              onPressed: toggle,
+                              child: Text(following ? 'إلغاء المتابعة' : followsMe ? 'رد المتابعة' : 'متابعة')),
+                          if (following && followsMe)
+                            TextButton(
+                                onPressed: () => Navigator.push(
+                                    context, MaterialPageRoute(builder: (_) => Chat(p!, admin))),
+                                child: const Text('مراسلة')),
+                        ]),
+                ),
+              ]),
+      );
+}
+
+class Settings extends StatefulWidget {
+  const Settings({super.key});
+  @override
+  State<Settings> createState() => _SettingsState();
+}
+
+class _SettingsState extends State<Settings> {
+  Map<String, dynamic>? p;
+
+  @override
+  void initState() {
+    super.initState();
+    db.from('profiles').select().eq('id', me).single().then((v) {
+      if (mounted) setState(() => p = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الإعدادات')),
+        body: ListView(children: [
+          ListTile(
+            leading: const Icon(Icons.edit),
+            title: const Text('تعديل الملف'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Profile())),
+          ),
+          if (p?['is_developer'] == true)
+            SwitchListTile(
+              secondary: const Icon(Icons.auto_awesome),
+              title: const Text('الدائرة المضيئة (للمطور)'),
+              value: p!['ring'] != false,
+              onChanged: (v) async {
+                await db.from('profiles').update({'ring': v}).eq('id', me);
+                if (mounted) setState(() => p!['ring'] = v);
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.logout),
+            title: const Text('تسجيل الخروج'),
+            onTap: () {
+              Navigator.pop(context);
+              db.auth.signOut();
+            },
+          ),
+        ]),
+      );
+}
+
+class Posts extends StatefulWidget {
+  const Posts({super.key});
+  @override
+  State<Posts> createState() => _PostsState();
+}
+
+class _PostsState extends State<Posts> {
+  final input = TextEditingController();
+  late Future<List<Map<String, dynamic>>> posts = load();
+  bool admin = false;
+
+  Future<List<Map<String, dynamic>>> load() async {
+    final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
+    admin = mine['is_developer'] == true;
+    return db.from('posts').select('*, profiles(*)').order('created_at').limit(50);
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      if (mounted) setState(() => posts = load());
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت العملية');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('التغريدات')),
+        body: Column(children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              controller: input,
+              maxLength: 280,
+              maxLines: null,
+              decoration: InputDecoration(
+                hintText: 'ماذا يحدث؟',
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.send, color: mint),
+                  onPressed: () => run(() async {
+                    await db.from('posts').insert({'body': input.text.trim()});
+                    input.clear();
+                  }),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder(
+              future: posts,
+              builder: (_, s) {
+                if (s.hasError) return const Center(child: Text('تعذر التحميل'));
+                if (!s.hasData) return const Center(child: CircularProgressIndicator());
+                return ListView(children: [
+                  for (final x in s.data!)
+                    Card(
+                      color: panel,
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: Avatar(x['profiles']),
+                        title: nameOf(x['profiles']),
+                        subtitle: Text(x['body']),
+                        trailing: admin || x['author'] == me
+                            ? IconButton(
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () => run(() => db.from('posts').delete().eq('id', x['id'])))
+                            : null,
+                      ),
+                    ),
+                ]);
+              },
+            ),
+          ),
+        ]),
       );
 }
