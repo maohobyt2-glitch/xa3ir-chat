@@ -4,12 +4,14 @@ import 'package:record/record.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 
 // ضع هنا بيانات مشروعك من Supabase
 const supabaseUrl = 'https://lzrocesonykqnppqkedn.supabase.co';
 const supabaseKey = 'sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf'; // المفتاح العام
+final prefs = ValueNotifier<Map<String, dynamic>>({});
 const secretMark = '\u2063';
 
 SupabaseClient get db => Supabase.instance.client;
@@ -51,7 +53,17 @@ Future<void> main() async {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
-          child: Directionality(textDirection: TextDirection.rtl, child: child!),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: ValueListenableBuilder(
+              valueListenable: prefs,
+              builder: (context, v, _) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear((v['font'] as num? ?? 1).toDouble())),
+                child: child!,
+              ),
+            ),
+          ),
         ),
       ),
     ),
@@ -419,7 +431,11 @@ class _ChatState extends State<Chat> {
     final mine = m['sender'] == me;
     final t = DateTime.parse(m['created_at']).toLocal();
     const r = Radius.circular(18), tail = Radius.circular(4);
-    return Container(
+    final hidden = (m['body'] as String).startsWith(secretMark);
+    return GestureDetector(
+     onLongPress: hidden ? null : () => menu(m),
+     onDoubleTap: hidden ? () => menu(m) : null,
+     child: Container(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       padding: const EdgeInsets.all(10),
       constraints: const BoxConstraints(maxWidth: 320),
@@ -437,96 +453,49 @@ class _ChatState extends State<Chat> {
               textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: Colors.white))),
           child: content(m),
         ),
-        Text('${t.hour}:${t.minute.toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.labelSmall),
+        if (prefs.value['time'] != false)
+          Text('${t.hour}:${t.minute.toString().padLeft(2, '0')}${m['edited'] == true ? ' · معدلة' : ''}',
+              style: Theme.of(context).textTheme.labelSmall),
       ]),
-    );
+    ));
+  }
+
+  Future<void> menu(Map<String, dynamic> m) async {
+    final body = (m['body'] as String).replaceFirst(secretMark, '');
+    final mine = m['sender'] == me;
+    final a = await choose(context, {
+      if (body.isNotEmpty) 'copy': 'نسخ',
+      if (mine && body.isNotEmpty) 'edit': 'تعديل',
+      if (mine) 'delete': 'حذف للجميع',
+    });
+    if (!mounted || a == null) return;
+    if (a == 'copy') {
+      await Clipboard.setData(ClipboardData(text: body));
+      return;
+    }
+    var change = <String, dynamic>{'body': 'تم حذف هذه الرسالة', 'image': null, 'audio': null};
+    if (a == 'edit') {
+      final text = await ask(context, 'تعديل الرسالة', body);
+      if (text == null || text.isEmpty) return;
+      final mark = (m['body'] as String).startsWith(secretMark) ? secretMark : '';
+      change = {'body': '$mark$text', 'edited': true};
+    }
+    try {
+      await db.from('messages').update(change).eq('id', m['id']);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
   }
 
   Future<void> toggleBan() async {
-    final ban = widget.other['banned'] != true;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(ban ? 'حظر هذا الحساب؟' : 'رفع الحظر؟'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('تأكيد')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final days = await choose(context, {'1': 'يوم', '7': 'أسبوع', '30': 'شهر', '-1': 'إلى الأبد', '0': 'رفع الحظر'});
+    if (days == null) return;
     try {
-      await db.rpc('set_ban', params: {'target': widget.other['id'], 'value': ban});
-      if (mounted) setState(() => widget.other['banned'] = ban);
-    } catch (_) {
-      if (mounted) toast(context, 'تعذر تنفيذ العملية');
-    }
-  }
-
-  Future<void> sendImage() async {
-    final url = await pickAndUpload(context);
-    if (url == null) return;
-    try {
-      await db.from('messages').insert({...target, 'body': '', 'image': url});
-    } catch (_) {
-      if (mounted) toast(context, 'لم تُرسل الصورة');
-    }
-  }
-
-  final rec = AudioRecorder();
-  bool recording = false, secret = false;
-  int? revealed;
-
-  @override
-  void dispose() {
-    rec.dispose();
-    super.dispose();
-  }
-
-  Future<void> record() async {
-    try {
-      if (!recording) {
-        if (!await rec.hasPermission()) return;
-        await rec.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000),
-            path: '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a');
-        if (mounted) setState(() => recording = true);
-        return;
-      }
-      final file = await rec.stop();
-      if (mounted) setState(() => recording = false);
-      if (file == null) return;
-      final path = '$me/${DateTime.now().millisecondsSinceEpoch}.m4a';
-      await db.storage.from('media').upload(path, File(file), fileOptions: const FileOptions(contentType: 'audio/mp4'));
-      await db.from('messages').insert(
-          {...target, 'body': '', 'audio': db.storage.from('media').getPublicUrl(path)});
+      await db.rpc('set_ban_for', params: {'target': widget.other['id'], 'days': int.parse(days)});
+      if (mounted) setState(() => widget.other['banned'] = days != '0');
     } catch (e) {
-      if (mounted) {
-        setState(() => recording = false);
-        toast(context, 'تعذر إرسال التسجيل: $e');
-      }
+      if (mounted) toast(context, '$e');
     }
-  }
-
-  Future<void> cancelRecord() async {
-    await rec.cancel();
-    if (mounted) setState(() => recording = false);
-  }
-
-  Widget content(Map<String, dynamic> m) {
-    if (m['audio'] != null) {
-      return Voice(m['audio'], key: ValueKey(m['id']));
-    }
-    if (m['image'] != null) {
-      return ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220));
-    }
-    final String body = m['body'];
-    if (!body.startsWith(secretMark)) return Text(body);
-    return GestureDetector(
-      onTapDown: (_) => setState(() => revealed = m['id']),
-      onTapUp: (_) => setState(() => revealed = null),
-      onTapCancel: () => setState(() => revealed = null),
-      child: Text(revealed == m['id'] ? body.substring(1) : '🕶 حبر سري: اضغط مطولاً'),
-    );
   }
 
   Future<void> send() async {
@@ -863,9 +832,16 @@ class _ViewProfileState extends State<ViewProfile> {
                   crossAxisSpacing: 2,
                   children: [
                     for (final x in posts)
-                      x['image'] != null
-                          ? Image.network(x['image'], fit: BoxFit.cover)
-                          : Container(color: panel, padding: const EdgeInsets.all(8), child: Text(x['body'])),
+                      InkWell(
+                        onTap: () async {
+                          await Navigator.push(
+                              context, MaterialPageRoute(builder: (_) => PostPage(x['id'], admin)));
+                          load();
+                        },
+                        child: x['image'] != null
+                            ? Image.network(x['image'], fit: BoxFit.cover)
+                            : Container(color: panel, padding: const EdgeInsets.all(8), child: Text(x['body'])),
+                      ),
                   ],
                 ),
               ]),
@@ -890,38 +866,84 @@ class _SettingsState extends State<Settings> {
   @override
   void initState() {
     super.initState();
-    db.from('profiles').select().eq('id', me).single().then((v) {
-      if (mounted) setState(() => p = v);
-    });
+    load();
   }
+
+  Future<void> load() async {
+    final v = await db.from('profiles').select().eq('id', me).single();
+    if (mounted) setState(() => p = v);
+  }
+
+  Future<void> run(Future<dynamic> Function() action, String done) async {
+    try {
+      await action();
+      await load();
+      if (mounted) toast(context, done);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  void save(String key, Object value) {
+    setState(() => prefs.value = {...prefs.value, key: value});
+    db.auth.updateUser(UserAttributes(data: {key: value}));
+  }
+
+  Widget head(String t) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+      child: Text(t, style: const TextStyle(color: mint, fontWeight: FontWeight.bold)));
+
+  Widget item(IconData i, String t, VoidCallback f) => ListTile(leading: Icon(i), title: Text(t), onTap: f);
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('الإعدادات')),
         body: ListView(children: [
+          head('الحساب'),
+          item(Icons.edit, 'تعديل الملف', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Profile()))),
+          item(Icons.key, 'تغيير كلمة المرور', () async {
+            final v = await ask(context, 'كلمة مرور جديدة', '', secret: true);
+            if (v != null && v.isNotEmpty) run(() => db.auth.updateUser(UserAttributes(password: v)), 'تم التغيير');
+          }),
+          head('المظهر'),
           ListTile(
-            leading: const Icon(Icons.edit),
-            title: const Text('تعديل الملف'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Profile())),
-          ),
-          if (p?['is_developer'] == true)
-            SwitchListTile(
-              secondary: const Icon(Icons.auto_awesome),
-              title: const Text('الدائرة المضيئة (للمطور)'),
-              value: p!['ring'] != false,
-              onChanged: (v) async {
-                await db.from('profiles').update({'ring': v}).eq('id', me);
-                if (mounted) setState(() => p!['ring'] = v);
-              },
+            leading: const Icon(Icons.text_fields),
+            title: const Text('حجم الخط'),
+            subtitle: Slider(
+              min: 0.8,
+              max: 1.4,
+              divisions: 6,
+              value: (prefs.value['font'] as num? ?? 1).toDouble(),
+              onChanged: (v) => setState(() => prefs.value = {...prefs.value, 'font': v}),
+              onChangeEnd: (v) => save('font', v),
             ),
-          ListTile(
-            leading: const Icon(Icons.logout),
-            title: const Text('تسجيل الخروج'),
-            onTap: () {
-              Navigator.pop(context);
-              db.auth.signOut();
-            },
           ),
+          SwitchListTile(
+              secondary: const Icon(Icons.schedule),
+              title: const Text('إظهار وقت الرسائل'),
+              value: prefs.value['time'] != false,
+              onChanged: (v) => save('time', v)),
+          head('التوثيق'),
+          item(Icons.verified, 'المطالبة بالتوثيق (100 متابع)',
+              () => run(() => db.rpc('claim_badge'), 'تم توثيقك لمدة 30 يوماً')),
+          item(Icons.shopping_bag, 'شراء التوثيق', () => showDialog(
+              context: context,
+              builder: (_) => const AlertDialog(
+                  title: Text('اشتراك شهري'),
+                  content: Text('تواصل مع المطور @xa3ir للاتفاق على الدفع، وسيفعّل توثيقك لمدة 30 يوماً.')))),
+          if (p?['is_developer'] == true) ...[
+            head('المطور'),
+            SwitchListTile(
+                secondary: const Icon(Icons.auto_awesome),
+                title: const Text('الدائرة المضيئة'),
+                value: p!['ring'] != false,
+                onChanged: (v) => run(() => db.from('profiles').update({'ring': v}).eq('id', me), 'تم')),
+          ],
+          head('الجلسة'),
+          item(Icons.logout, 'تسجيل الخروج', () {
+            Navigator.pop(context);
+            db.auth.signOut();
+          }),
         ]),
       );
 }
@@ -939,16 +961,7 @@ class _PostsState extends State<Posts> {
   Future<List<Map<String, dynamic>>> load() async {
     final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
     admin = mine['is_developer'] == true;
-    return db.from('posts').select('*, profiles(*)').order('created_at').limit(50);
-  }
-
-  Future<void> run(Future<dynamic> Function() action) async {
-    try {
-      await action();
-      if (mounted) setState(() => posts = load());
-    } catch (_) {
-      if (mounted) toast(context, 'تعذرت العملية');
-    }
+    return db.from('posts').select(postFields).order('created_at').limit(50);
   }
 
   @override
@@ -963,39 +976,7 @@ class _PostsState extends State<Posts> {
                 if (!s.hasData) return const Center(child: CircularProgressIndicator());
                 return ListView(children: [
                   for (final x in s.data!)
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                          color: panel,
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(color: violet.withOpacity(0.35))),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Row(children: [
-                          Avatar(x['profiles']),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              nameOf(x['profiles']),
-                              Text('@${x['profiles']['username'] ?? ''} · ${x['created_at'].substring(0, 10)}',
-                                  textDirection: TextDirection.ltr, style: Theme.of(context).textTheme.labelSmall),
-                            ]),
-                          ),
-                          if (admin || x['author'] == me)
-                            IconButton(
-                                icon: const Icon(Icons.delete_outline),
-                                onPressed: () => run(() => db.from('posts').delete().eq('id', x['id']))),
-                        ]),
-                        if (x['body'] != '')
-                          Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Text(x['body'], style: Theme.of(context).textTheme.titleMedium)),
-                        if (x['image'] != null)
-                          ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
-                              child: Image.network(x['image'], width: double.infinity, height: 260, fit: BoxFit.cover)),
-                      ]),
-                    ),
+                    PostCard(x, admin, key: ValueKey(x['id']), changed: () => setState(() => posts = load())),
                 ]);
               },
             ),
@@ -1027,6 +1008,13 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int tab = 0, version = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    prefs.value = {...?db.auth.currentUser?.userMetadata};
+    db.rpc('lift_ban').then((_) {}, onError: (_) {});
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -1260,5 +1248,180 @@ class _VoiceState extends State<Voice> {
           const SizedBox(width: 8),
           Text('${at.inMinutes}:${(at.inSeconds % 60).toString().padLeft(2, '0')}'),
         ]),
+      );
+}
+
+const postFields = '*, profiles!posts_author_fkey(*), likes(user_id), comments(id)';
+
+void zoom(BuildContext context, String url) => Navigator.push(
+    context,
+    MaterialPageRoute(
+        builder: (_) => Scaffold(
+            backgroundColor: Colors.black,
+            appBar: AppBar(),
+            body: Center(child: InteractiveViewer(maxScale: 5, child: Image.network(url))))));
+
+Future<String?> choose(BuildContext context, Map<String, String> options) => showModalBottomSheet<String>(
+    context: context,
+    builder: (c) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final o in options.entries)
+              ListTile(title: Text(o.value), onTap: () => Navigator.pop(c, o.key)),
+          ]),
+        ));
+
+Future<String?> ask(BuildContext context, String title, String start, {bool secret = false}) {
+  final t = TextEditingController(text: start);
+  return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+            title: Text(title),
+            content: TextField(controller: t, obscureText: secret, autofocus: true),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(c, t.text.trim()), child: const Text('تم')),
+            ],
+          ));
+}
+
+class PostCard extends StatelessWidget {
+  final Map<String, dynamic> x;
+  final bool admin;
+  final VoidCallback changed;
+  const PostCard(this.x, this.admin, {super.key, required this.changed});
+
+  Future<void> run(BuildContext context, Future<dynamic> Function() action) async {
+    try {
+      await action();
+      changed();
+    } catch (e) {
+      if (context.mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final liked = (x['likes'] as List).any((l) => l['user_id'] == me);
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(22)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Avatar(x['profiles']),
+          const SizedBox(width: 10),
+          Expanded(child: nameOf(x['profiles'])),
+          if (admin || x['author'] == me)
+            IconButton(
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () => run(context, () => db.from('posts').delete().eq('id', x['id']))),
+        ]),
+        if (x['body'] != '') Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(x['body'])),
+        if (x['image'] != null)
+          InkWell(
+              onTap: () => zoom(context, x['image']),
+              child: Image.network(x['image'], width: double.infinity, height: 260, fit: BoxFit.cover)),
+        Row(children: [
+          IconButton(
+              icon: Icon(liked ? Icons.favorite : Icons.favorite_border, color: liked ? Colors.red : null),
+              onPressed: () => run(
+                  context,
+                  () async => liked
+                      ? await db.from('likes').delete().eq('post_id', x['id']).eq('user_id', me)
+                      : await db.from('likes').insert({'post_id': x['id']}))),
+          Text('${(x['likes'] as List).length}'),
+          IconButton(
+              icon: const Icon(Icons.mode_comment_outlined),
+              onPressed: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => PostPage(x['id'], admin)));
+                changed();
+              }),
+          Text('${(x['comments'] as List).length}'),
+        ]),
+      ]),
+    );
+  }
+}
+
+class PostPage extends StatefulWidget {
+  final int id;
+  final bool admin;
+  const PostPage(this.id, this.admin, {super.key});
+  @override
+  State<PostPage> createState() => _PostPageState();
+}
+
+class _PostPageState extends State<PostPage> {
+  final input = TextEditingController();
+  Map<String, dynamic>? post;
+  List<Map<String, dynamic>> comments = [];
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final p = await db.from('posts').select(postFields).eq('id', widget.id).maybeSingle();
+    if (p == null) {
+      if (mounted) Navigator.pop(context);
+      return;
+    }
+    final c = await db
+        .from('comments')
+        .select('*, profiles!comments_author_fkey(*)')
+        .eq('post_id', widget.id)
+        .order('created_at', ascending: true);
+    if (mounted) {
+      setState(() {
+        post = p;
+        comments = c;
+      });
+    }
+  }
+
+  Future<void> send() async {
+    try {
+      await db.from('comments').insert({'post_id': widget.id, 'body': input.text.trim()});
+      input.clear();
+      await load();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('التغريدة')),
+        body: post == null
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(children: [
+                PostCard(post!, widget.admin, changed: load),
+                for (final c in comments)
+                  ListTile(
+                    leading: Avatar(c['profiles']),
+                    title: nameOf(c['profiles']),
+                    subtitle: Text(c['body']),
+                    trailing: widget.admin || c['author'] == me
+                        ? IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () async {
+                              await db.from('comments').delete().eq('id', c['id']);
+                              load();
+                            })
+                        : null,
+                  ),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: TextField(
+                    controller: input,
+                    onSubmitted: (_) => send(),
+                    decoration: InputDecoration(
+                        hintText: 'اكتب تعليقاً',
+                        suffixIcon: IconButton(icon: const Icon(Icons.send), onPressed: send)),
+                  ),
+                ),
+              ]),
       );
 }
