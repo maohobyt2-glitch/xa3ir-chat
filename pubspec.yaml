@@ -8,5 +8,8 @@ dependencies:
     sdk: flutter
   supabase_flutter: ^2.0.0
   image_picker: ^1.0.0
+  record: ^6.0.0
+  audioplayers: ^6.0.0
+  google_fonts: ^6.0.0
 flutter:
   uses-material-design: true

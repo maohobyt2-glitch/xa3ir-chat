@@ -1,10 +1,15 @@
+import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:record/record.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 
 // ضع هنا بيانات مشروعك من Supabase
 const supabaseUrl = 'https://lzrocesonykqnppqkedn.supabase.co';
-const supabaseKey = 'sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf';
+const supabaseKey = String.fromEnvironment('SUPABASE_KEY'); // يأتي من build.yml
+const secretMark = '\u2063';
 
 SupabaseClient get db => Supabase.instance.client;
 String get me => db.auth.currentUser!.id;
@@ -13,14 +18,24 @@ const colors = [0xFF6750A4, 0xFF00796B, 0xFFC62828, 0xFF1565C0, 0xFFEF6C00, 0xFF
 // اسم المستخدم يُحوَّل داخلياً إلى بريد، لأن Supabase يطلب بريداً
 const userDomain = '@users.xa3ir.app';
 
-ThemeData theme(Brightness b) => ThemeData(
-      colorSchemeSeed: const Color(0xFF0E9F8E),
-      brightness: b,
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
-      ),
-    );
+const violet = Color(0xFF6C5CE7), mint = Color(0xFF00C2A8);
+const brand = LinearGradient(colors: [violet, mint], begin: Alignment.topRight, end: Alignment.bottomLeft);
+const night = Color(0xFF0B1020), panel = Color(0xFF171E36);
+
+ThemeData theme(Brightness b) {
+  final base = ThemeData(
+    colorScheme: ColorScheme.fromSeed(seedColor: violet, brightness: Brightness.dark)
+        .copyWith(surface: night, surfaceContainerLowest: const Color(0xFF060914)),
+    scaffoldBackgroundColor: night,
+    appBarTheme: const AppBarTheme(backgroundColor: panel, scrolledUnderElevation: 0),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: panel,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+    ),
+  );
+  return base.copyWith(textTheme: GoogleFonts.cairoTextTheme(base.textTheme));
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -111,7 +126,13 @@ class _LoginState extends State<Login> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 360),
               child: Column(children: [
-                Icon(Icons.forum_rounded, size: 72, color: Theme.of(context).colorScheme.primary),
+                Container(
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(gradient: brand, borderRadius: BorderRadius.circular(30)),
+                  child: const Icon(Icons.forum_rounded, size: 52, color: Colors.white),
+                ),
+                const SizedBox(height: 12),
                 Text('xa3ir chat', style: Theme.of(context).textTheme.headlineLarge),
                 const SizedBox(height: 24),
                 TextField(
@@ -252,11 +273,14 @@ class _HomeState extends State<Home> {
                 return ListView.builder(
                   itemCount: list.length,
                   itemBuilder: (_, i) => Card(
+                      color: panel,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
                       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                       child: ListTile(
                     leading: Avatar(list[i]),
                     title: nameOf(list[i]),
-                    subtitle: Text(list[i]['bio']),
+                    subtitle: Text(list[i]['bio'] == '' ? 'اضغط لبدء المحادثة' : list[i]['bio'], maxLines: 1),
                     trailing: list[i]['banned'] == true ? const Icon(Icons.block, color: Colors.red) : null,
                     onTap: () async {
                       await Navigator.push(context,
@@ -291,7 +315,6 @@ class _ChatState extends State<Chat> {
 
   Widget bubble(Map<String, dynamic> m) {
     final mine = m['sender'] == me;
-    final c = Theme.of(context).colorScheme;
     final t = DateTime.parse(m['created_at']).toLocal();
     const r = Radius.circular(18), tail = Radius.circular(4);
     return Container(
@@ -299,14 +322,17 @@ class _ChatState extends State<Chat> {
       padding: const EdgeInsets.all(10),
       constraints: const BoxConstraints(maxWidth: 320),
       decoration: BoxDecoration(
-        color: mine ? c.primaryContainer : c.surfaceContainerHighest,
+        gradient: mine ? brand : null,
+        color: mine ? null : panel,
         borderRadius: BorderRadiusDirectional.only(
             topStart: r, topEnd: r, bottomStart: mine ? tail : r, bottomEnd: mine ? r : tail),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
-        m['image'] == null
-            ? Text(m['body'])
-            : ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220)),
+        Theme(
+          data: Theme.of(context).copyWith(
+              textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: Colors.white))),
+          child: content(m),
+        ),
         Text('${t.hour}:${t.minute.toString().padLeft(2, '0')}', style: Theme.of(context).textTheme.labelSmall),
       ]),
     );
@@ -343,12 +369,73 @@ class _ChatState extends State<Chat> {
     }
   }
 
+  final rec = AudioRecorder();
+  final player = AudioPlayer();
+  bool recording = false, secret = false;
+  int? revealed;
+
+  @override
+  void dispose() {
+    rec.dispose();
+    player.dispose();
+    super.dispose();
+  }
+
+  Future<void> record() async {
+    try {
+      if (!recording) {
+        if (!await rec.hasPermission()) return;
+        await rec.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000),
+            path: '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a');
+        if (mounted) setState(() => recording = true);
+        return;
+      }
+      final file = await rec.stop();
+      if (mounted) setState(() => recording = false);
+      if (file == null) return;
+      final path = '$me/${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await db.storage.from('media').upload(path, File(file), fileOptions: const FileOptions(contentType: 'audio/mp4'));
+      await db.from('messages').insert(
+          {'receiver': widget.other['id'], 'body': '', 'audio': db.storage.from('media').getPublicUrl(path)});
+    } catch (_) {
+      if (mounted) {
+        setState(() => recording = false);
+        toast(context, 'تعذر إرسال التسجيل');
+      }
+    }
+  }
+
+  Future<void> cancelRecord() async {
+    await rec.cancel();
+    if (mounted) setState(() => recording = false);
+  }
+
+  Widget content(Map<String, dynamic> m) {
+    if (m['audio'] != null) {
+      return TextButton.icon(
+          onPressed: () => player.play(UrlSource(m['audio'])),
+          icon: const Icon(Icons.play_circle, size: 32),
+          label: const Text('رسالة صوتية'));
+    }
+    if (m['image'] != null) {
+      return ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220));
+    }
+    final String body = m['body'];
+    if (!body.startsWith(secretMark)) return Text(body);
+    return GestureDetector(
+      onTapDown: (_) => setState(() => revealed = m['id']),
+      onTapUp: (_) => setState(() => revealed = null),
+      onTapCancel: () => setState(() => revealed = null),
+      child: Text(revealed == m['id'] ? body.substring(1) : '🕶 حبر سري: اضغط مطولاً'),
+    );
+  }
+
   Future<void> send() async {
     final text = input.text.trim();
     if (text.isEmpty) return;
     input.clear();
     try {
-      await db.from('messages').insert({'receiver': widget.other['id'], 'body': text});
+      await db.from('messages').insert({'receiver': widget.other['id'], 'body': secret ? '$secretMark$text' : text});
     } catch (_) {
       input.text = text;
       if (mounted) toast(context, 'لم تُرسل الرسالة، حاول مجدداً');
@@ -357,7 +444,13 @@ class _ChatState extends State<Chat> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: nameOf(widget.other), actions: [
+        appBar: AppBar(
+          title: Row(children: [
+            Avatar(widget.other),
+            const SizedBox(width: 10),
+            Flexible(child: nameOf(widget.other)),
+          ]),
+          actions: [
           if (widget.admin && widget.other['is_developer'] != true)
             IconButton(
               tooltip: widget.other['banned'] == true ? 'رفع الحظر' : 'حظر',
@@ -375,6 +468,7 @@ class _ChatState extends State<Chat> {
                 builder: (_, s) {
                   if (s.hasError) return const Center(child: Text('انقطع الاتصال، أعد فتح المحادثة'));
                   final m = s.data ?? [];
+                  if (s.hasData && m.isEmpty) return const Center(child: Text('ابدأ المحادثة 👋'));
                   return ListView.builder(
                     reverse: true,
                     itemCount: m.length,
@@ -391,15 +485,33 @@ class _ChatState extends State<Chat> {
             Padding(
               padding: const EdgeInsets.all(8),
               child: Row(children: [
-                IconButton(tooltip: 'صورة', icon: const Icon(Icons.image), onPressed: sendImage),
+                PopupMenuButton<String>(
+                  icon: Icon(secret ? Icons.visibility_off : Icons.add_circle, color: mint, size: 30),
+                  onSelected: (v) => v == 'image' ? sendImage() : setState(() => secret = !secret),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'image', child: Text('🖼️ إرسال صورة')),
+                    PopupMenuItem(value: 'secret', child: Text(secret ? '🕶 إيقاف الحبر السري' : '🕶 الحبر السري')),
+                  ],
+                ),
+                if (recording) IconButton(tooltip: 'إلغاء', icon: const Icon(Icons.delete), onPressed: cancelRecord),
                 Expanded(
                   child: TextField(
                     controller: input,
                     onSubmitted: (_) => send(),
-                    decoration: const InputDecoration(hintText: 'اكتب رسالة'),
+                    decoration: InputDecoration(
+                        hintText: recording ? 'جارٍ التسجيل...' : secret ? 'رسالة سرية' : 'اكتب رسالة'),
                   ),
                 ),
-                IconButton(tooltip: 'إرسال', icon: const Icon(Icons.send), onPressed: send),
+                IconButton(
+                  tooltip: recording ? 'إرسال التسجيل' : 'تسجيل صوتي',
+                  icon: Icon(recording ? Icons.stop_circle : Icons.mic, color: recording ? Colors.red : null),
+                  onPressed: record,
+                ),
+                DecoratedBox(
+                  decoration: const BoxDecoration(gradient: brand, shape: BoxShape.circle),
+                  child: IconButton(
+                      tooltip: 'إرسال', icon: const Icon(Icons.send, color: Colors.white), onPressed: send),
+                ),
               ]),
             ),
           ]),
