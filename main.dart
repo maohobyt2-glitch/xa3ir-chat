@@ -498,6 +498,72 @@ class _ChatState extends State<Chat> {
     }
   }
 
+  final rec = AudioRecorder();
+  bool recording = false, secret = false;
+  int? revealed;
+
+  @override
+  void dispose() {
+    rec.dispose();
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> record() async {
+    try {
+      if (!recording) {
+        if (!await rec.hasPermission()) return;
+        await rec.start(const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000),
+            path: '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a');
+        if (mounted) setState(() => recording = true);
+        return;
+      }
+      final file = await rec.stop();
+      if (mounted) setState(() => recording = false);
+      if (file == null) return;
+      final path = '$me/${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await db.storage.from('media').upload(path, File(file), fileOptions: const FileOptions(contentType: 'audio/mp4'));
+      await db.from('messages').insert({...target, 'body': '', 'audio': db.storage.from('media').getPublicUrl(path)});
+    } catch (e) {
+      if (mounted) {
+        setState(() => recording = false);
+        toast(context, 'تعذر إرسال التسجيل: $e');
+      }
+    }
+  }
+
+  Future<void> cancelRecord() async {
+    await rec.cancel();
+    if (mounted) setState(() => recording = false);
+  }
+
+  Widget content(Map<String, dynamic> m) {
+    if (m['audio'] != null) return Voice(m['audio'], key: ValueKey(m['id']));
+    if (m['image'] != null) {
+      return InkWell(
+          onTap: () => zoom(context, m['image']),
+          child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220)));
+    }
+    final String body = m['body'];
+    if (!body.startsWith(secretMark)) return Text(body);
+    return GestureDetector(
+      onTapDown: (_) => setState(() => revealed = m['id']),
+      onTapUp: (_) => setState(() => revealed = null),
+      onTapCancel: () => setState(() => revealed = null),
+      child: Text(revealed == m['id'] ? body.substring(1) : '🕶 حبر سري: اضغط مطولاً'),
+    );
+  }
+
+  Future<void> sendImage() async {
+    final url = await pickAndUpload(context);
+    if (url == null) return;
+    try {
+      await db.from('messages').insert({...target, 'body': '', 'image': url});
+    } catch (_) {
+      if (mounted) toast(context, 'لم تُرسل الصورة');
+    }
+  }
+
   Future<void> send() async {
     final text = input.text.trim();
     if (text.isEmpty) return;
