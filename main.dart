@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -850,6 +851,24 @@ class _ViewProfileState extends State<ViewProfile> {
                 ),
                 Center(child: nameOf(p!)),
                 Center(child: Text('@${p!['username'] ?? ''}', textDirection: TextDirection.ltr)),
+                if (admin && widget.id != me && p!['is_developer'] != true)
+                  Center(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.block, color: Colors.red),
+                      label: Text(p!['banned'] == true ? 'محظور: تغيير الحظر' : 'حظر الحساب'),
+                      onPressed: () async {
+                        final d = await choose(
+                            context, {'1': 'يوم', '7': 'أسبوع', '30': 'شهر', '-1': 'إلى الأبد', '0': 'رفع الحظر'});
+                        if (d == null) return;
+                        try {
+                          await db.rpc('set_ban_for', params: {'target': widget.id, 'days': int.parse(d)});
+                          await load();
+                        } catch (e) {
+                          if (context.mounted) toast(context, '$e');
+                        }
+                      },
+                    ),
+                  ),
                 if (admin && widget.id != me)
                   Wrap(alignment: WrapAlignment.center, children: [
                     for (final b in const {'blue': 'توثيق أزرق لشهر', 'pink': 'توثيق وردي لشهر'}.entries)
@@ -1004,6 +1023,13 @@ class _SettingsState extends State<Settings> {
                 title: const Text('الدائرة المضيئة'),
                 value: p!['ring'] != false,
                 onChanged: (v) => run(() => db.from('profiles').update({'ring': v}).eq('id', me), 'تم')),
+            item(Icons.block, 'الحسابات المحظورة', () async {
+              final b = await db.from('profiles').select('id').eq('banned', true);
+              if (context.mounted) {
+                Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => People(title: 'المحظورون', ids: [for (final x in b) x['id']])));
+              }
+            }),
           ],
           head('الجلسة'),
           item(Icons.logout, 'تسجيل الخروج', () {
@@ -1086,7 +1112,7 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) => Scaffold(
         body: KeyedSubtree(
           key: ValueKey('$tab-$version'),
-          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me)][tab],
+          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me), const Reels()][tab],
         ),
         bottomNavigationBar: NavigationBar(
           backgroundColor: night,
@@ -1106,6 +1132,7 @@ class _ShellState extends State<Shell> {
             NavigationDestination(icon: Icon(Icons.add_box, color: mint, size: 36), label: 'نشر'),
             NavigationDestination(icon: Icon(Icons.dynamic_feed), label: 'التغريدات'),
             NavigationDestination(icon: Icon(Icons.account_circle), label: 'ملفي'),
+            NavigationDestination(icon: Icon(Icons.movie_rounded), label: 'ريلز'),
           ],
         ),
       );
@@ -1142,7 +1169,7 @@ class _PeopleState extends State<People> {
                   ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
                   : ListView(children: [
                       for (final p in s.data!)
-                        if ((widget.ids?.contains(p['id']) ?? true) && '${p['name']} ${p['username']}'.toLowerCase().contains(q))
+                        if ((widget.ids?.contains(p['id']) ?? p['banned'] != true) && '${p['name']} ${p['username']}'.toLowerCase().contains(q))
                           ListTile(
                             leading: Avatar(p),
                             title: nameOf(p),
@@ -1490,4 +1517,147 @@ class _PostPageState extends State<PostPage> {
                 ),
               ]),
       );
+}
+
+class Reels extends StatefulWidget {
+  const Reels({super.key});
+  @override
+  State<Reels> createState() => _ReelsState();
+}
+
+class _ReelsState extends State<Reels> {
+  List<Map<String, dynamic>>? reels;
+  bool admin = false, busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
+      final r = await db.from('reels').select('*, profiles!reels_author_fkey(*)').order('created_at').limit(30);
+      if (mounted) {
+        setState(() {
+          admin = mine['is_developer'] == true;
+          reels = r;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> upload() async {
+    final picked = await FilePicker.platform.pickFiles(type: FileType.video);
+    final path = picked?.files.single.path;
+    if (path == null) return;
+    setState(() => busy = true);
+    try {
+      final file = File(path);
+      if (await file.length() > 15 * 1024 * 1024) throw 'الحد الأقصى 15 ميغابايت';
+      final check = VideoPlayerController.file(file);
+      await check.initialize();
+      final length = check.value.duration;
+      await check.dispose();
+      if (length > const Duration(seconds: 60)) throw 'الحد الأقصى دقيقة واحدة';
+      final name = '$me/${DateTime.now().millisecondsSinceEpoch}.mp4';
+      await db.storage.from('reels').upload(name, file, fileOptions: const FileOptions(contentType: 'video/mp4'));
+      final row = await db
+          .from('reels')
+          .insert({'url': db.storage.from('reels').getPublicUrl(name)})
+          .select('id')
+          .single();
+      if (mounted) toast(context, 'جارٍ فحص المقطع...');
+      await db.functions.invoke('moderate', body: {'id': row['id']});
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+    if (mounted) setState(() => busy = false);
+    await load();
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      await load();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        floatingActionButton: FloatingActionButton(
+          onPressed: busy ? null : upload,
+          child: busy ? const CircularProgressIndicator() : const Icon(Icons.video_call),
+        ),
+        body: reels == null
+            ? const Center(child: CircularProgressIndicator())
+            : reels!.isEmpty
+                ? const Center(child: Text('لا توجد ريلز بعد'))
+                : PageView(scrollDirection: Axis.vertical, children: [
+                    for (final r in reels!)
+                      Column(key: ValueKey(r['id']), children: [
+                        ListTile(
+                          leading: Avatar(r['profiles']),
+                          title: nameOf(r['profiles']),
+                          subtitle: r['status'] == 'ok'
+                              ? null
+                              : Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض: محتوى مخالف'),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (admin && r['status'] != 'ok')
+                              IconButton(
+                                  icon: const Icon(Icons.check_circle, color: Colors.green),
+                                  onPressed: () => run(() => db.rpc('review_reel', params: {'reel': r['id']}))),
+                            if (admin || r['author'] == me)
+                              IconButton(
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: () => run(() => db.from('reels').delete().eq('id', r['id']))),
+                          ]),
+                        ),
+                        Expanded(child: Clip1(r['url'])),
+                      ]),
+                  ]),
+      );
+}
+
+// مشغّل المقطع: اضغط للتشغيل أو الإيقاف
+class Clip1 extends StatefulWidget {
+  final String url;
+  const Clip1(this.url, {super.key});
+  @override
+  State<Clip1> createState() => _Clip1State();
+}
+
+class _Clip1State extends State<Clip1> {
+  late final VideoPlayerController video;
+
+  @override
+  void initState() {
+    super.initState();
+    video = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    video.initialize().then((_) {
+      if (!mounted) return;
+      video.setLooping(true);
+      video.play();
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    video.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => !video.value.isInitialized
+      ? const Center(child: CircularProgressIndicator())
+      : GestureDetector(
+          onTap: () => video.value.isPlaying ? video.pause() : video.play(),
+          child: Center(child: AspectRatio(aspectRatio: video.value.aspectRatio, child: VideoPlayer(video))),
+        );
 }
