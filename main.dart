@@ -8,7 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 // ضع هنا بيانات مشروعك من Supabase
 const supabaseUrl = 'https://lzrocesonykqnppqkedn.supabase.co';
-const supabaseKey = String.fromEnvironment('SUPABASE_KEY'); // يأتي من build.yml
+const supabaseKey = String.fromEnvironment('sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf'); // يأتي من build.yml
 const secretMark = '\u2063';
 
 SupabaseClient get db => Supabase.instance.client;
@@ -18,9 +18,9 @@ const colors = [0xFF6750A4, 0xFF00796B, 0xFFC62828, 0xFF1565C0, 0xFFEF6C00, 0xFF
 // اسم المستخدم يُحوَّل داخلياً إلى بريد، لأن Supabase يطلب بريداً
 const userDomain = '@users.xa3ir.app';
 
-const violet = Color(0xFF6C5CE7), mint = Color(0xFF00C2A8);
+const violet = Color(0xFF7C3AED), mint = Color(0xFFEC4899);
 const brand = LinearGradient(colors: [violet, mint], begin: Alignment.topRight, end: Alignment.bottomLeft);
-const night = Color(0xFF0B1020), panel = Color(0xFF171E36);
+const night = Color(0xFF07040F), panel = Color(0xFF17112A);
 
 ThemeData theme(Brightness b) {
   final base = ThemeData(
@@ -56,7 +56,7 @@ Future<void> main() async {
     ),
     home: StreamBuilder(
       stream: db.auth.onAuthStateChange,
-      builder: (_, __) => db.auth.currentSession == null ? const Login() : const Home(),
+      builder: (_, __) => db.auth.currentSession == null ? const Login() : const Shell(),
     ),
   ));
 }
@@ -296,8 +296,8 @@ class _HomeState extends State<Home> {
     try {
       await db.rpc('create_group', params: {'title': title.text.trim(), 'users': ids});
       if (mounted) setState(() => users = load());
-    } catch (_) {
-      if (mounted) toast(context, 'تعذر إنشاء المجموعة، اكتب اسماً لها');
+    } catch (e) {
+      if (mounted) toast(context, 'تعذر إنشاء المجموعة: $e');
     }
   }
 
@@ -305,19 +305,9 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) => Scaffold(
         floatingActionButton: FloatingActionButton.extended(
             onPressed: newGroup, icon: const Icon(Icons.group_add), label: const Text('مجموعة')),
-        appBar: AppBar(title: const Text('xa3ir chat'), actions: [
-          IconButton(tooltip: 'التغريدات', icon: const Icon(Icons.dynamic_feed), onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Posts()));
-              setState(() => users = load());
-          }),
-          IconButton(tooltip: 'ملفي', icon: const Icon(Icons.person), onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => ViewProfile(me)));
-              setState(() => users = load());
-          }),
-          IconButton(tooltip: 'الإعدادات', icon: const Icon(Icons.settings), onPressed: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Settings()));
-              setState(() => users = load());
-          }),
+        appBar: AppBar(title: const Logo(), actions: [
+          IconButton(tooltip: 'الإعدادات', icon: const Icon(Icons.menu), onPressed: () =>
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const Settings()))),
         ]),
         body: Column(children: [
           Padding(
@@ -336,7 +326,7 @@ class _HomeState extends State<Home> {
                 final mine = s.data!.firstWhere((p) => p['id'] == me);
                 if (mine['banned'] == true) return const Center(child: Text('تم حظر حسابك'));
                 final list = s.data!
-                    .where((p) => p['id'] != me && p['name'].toLowerCase().contains(query))
+                    .where((p) => (p['group'] == true || p['friend'] == true) && p['name'].toLowerCase().contains(query))
                     .toList();
                 return ListView.builder(
                   itemCount: list.length,
@@ -718,6 +708,8 @@ class _ViewProfileState extends State<ViewProfile> {
   Map<String, dynamic>? p;
   bool following = false, followsMe = false, admin = false;
   int followers = 0;
+  List<String> fans = [], subs = [];
+  List<Map<String, dynamic>> posts = [];
 
   @override
   void initState() {
@@ -729,8 +721,12 @@ class _ViewProfileState extends State<ViewProfile> {
     final v = await db.from('profiles').select().eq('id', widget.id).single();
     final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
     final f = await db.from('follows').select().or('follower.eq.${widget.id},followed.eq.${widget.id}');
+    final mineposts = await db.from('posts').select().eq('author', widget.id).order('created_at');
     if (!mounted) return;
     setState(() {
+      posts = mineposts;
+      fans = [for (final x in f) if (x['followed'] == widget.id) x['follower']];
+      subs = [for (final x in f) if (x['follower'] == widget.id) x['followed']];
       p = v;
       admin = mine['is_developer'] == true;
       followers = f.where((x) => x['followed'] == widget.id).length;
@@ -752,7 +748,13 @@ class _ViewProfileState extends State<ViewProfile> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(title: Text(p?['name'] ?? ''), actions: [
+          if (widget.id == me)
+            IconButton(icon: const Icon(Icons.menu), onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Settings()));
+              load();
+            }),
+        ]),
         body: p == null
             ? const Center(child: CircularProgressIndicator())
             : ListView(children: [
@@ -776,7 +778,15 @@ class _ViewProfileState extends State<ViewProfile> {
                           width: 100,
                           height: 100,
                           decoration: const BoxDecoration(color: night, shape: BoxShape.circle),
-                          child: Center(child: Transform.scale(scale: 1.9, child: Avatar(p!))),
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(gradient: brand, shape: BoxShape.circle),
+                            child: CircleAvatar(
+                              radius: 44,
+                              backgroundColor: night,
+                              child: Transform.scale(scale: 1.8, child: Avatar(p!)),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -784,7 +794,14 @@ class _ViewProfileState extends State<ViewProfile> {
                 ),
                 Center(child: nameOf(p!)),
                 if (p!['bio'] != '') Center(child: Text(p!['bio'])),
-                Center(child: Text('المتابعون: $followers')),
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                    stat('المنشورات', posts.length, null),
+                    stat('المتابعون', followers, fans),
+                    stat('يتابعهم', subs.length, subs),
+                  ]),
+                ),
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: widget.id == me
@@ -806,7 +823,26 @@ class _ViewProfileState extends State<ViewProfile> {
                                 child: const Text('مراسلة')),
                         ]),
                 ),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 2,
+                  crossAxisSpacing: 2,
+                  children: [
+                    for (final x in posts)
+                      x['image'] != null
+                          ? Image.network(x['image'], fit: BoxFit.cover)
+                          : Container(color: panel, padding: const EdgeInsets.all(8), child: Text(x['body'])),
+                  ],
+                ),
               ]),
+      );
+
+  Widget stat(String label, int n, List<String>? ids) => InkWell(
+        onTap: ids == null ? null : () => Navigator.push(
+            context, MaterialPageRoute(builder: (_) => People(title: label, ids: ids))),
+        child: Column(children: [Text('$n', style: Theme.of(context).textTheme.titleLarge), Text(label)]),
       );
 }
 
@@ -865,7 +901,6 @@ class Posts extends StatefulWidget {
 }
 
 class _PostsState extends State<Posts> {
-  final input = TextEditingController();
   late Future<List<Map<String, dynamic>>> posts = load();
   bool admin = false;
 
@@ -888,24 +923,6 @@ class _PostsState extends State<Posts> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('التغريدات')),
         body: Column(children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: input,
-              maxLength: 280,
-              maxLines: null,
-              decoration: InputDecoration(
-                hintText: 'ماذا يحدث؟',
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.send, color: mint),
-                  onPressed: () => run(() async {
-                    await db.from('posts').insert({'body': input.text.trim()});
-                    input.clear();
-                  }),
-                ),
-              ),
-            ),
-          ),
           Expanded(
             child: FutureBuilder(
               future: posts,
@@ -920,7 +937,10 @@ class _PostsState extends State<Posts> {
                       child: ListTile(
                         leading: Avatar(x['profiles']),
                         title: nameOf(x['profiles']),
-                        subtitle: Text(x['body']),
+                        subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(x['body']),
+                          if (x['image'] != null) Image.network(x['image'], height: 220, fit: BoxFit.cover),
+                        ]),
                         trailing: admin || x['author'] == me
                             ? IconButton(
                                 icon: const Icon(Icons.delete_outline),
@@ -931,6 +951,144 @@ class _PostsState extends State<Posts> {
                 ]);
               },
             ),
+          ),
+        ]),
+      );
+}
+
+class Logo extends StatelessWidget {
+  const Logo({super.key});
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(gradient: brand, borderRadius: BorderRadius.circular(12)),
+          child: const Icon(Icons.bolt_rounded, color: Colors.white),
+        ),
+        const SizedBox(width: 8),
+        Text('xa3ir CHAT', textDirection: TextDirection.ltr, style: GoogleFonts.pacifico(fontSize: 22)),
+      ]);
+}
+
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  int tab = 0, version = 0;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: KeyedSubtree(
+          key: ValueKey('$tab-$version'),
+          child: [const Home(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me)][tab],
+        ),
+        bottomNavigationBar: NavigationBar(
+          backgroundColor: night,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+          selectedIndex: tab,
+          onDestinationSelected: (i) async {
+            if (i != 2) {
+              setState(() => tab = i);
+              return;
+            }
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => const Compose()));
+            if (mounted) setState(() => version++);
+          },
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
+            NavigationDestination(icon: Icon(Icons.search), label: 'البحث'),
+            NavigationDestination(icon: Icon(Icons.add_box, color: mint, size: 36), label: 'نشر'),
+            NavigationDestination(icon: Icon(Icons.dynamic_feed), label: 'التغريدات'),
+            NavigationDestination(icon: Icon(Icons.account_circle), label: 'ملفي'),
+          ],
+        ),
+      );
+}
+
+// البحث، وقوائم المتابعين
+class People extends StatefulWidget {
+  final String title;
+  final List<String>? ids;
+  const People({super.key, required this.title, this.ids});
+  @override
+  State<People> createState() => _PeopleState();
+}
+
+class _PeopleState extends State<People> {
+  String q = '';
+  late final all = db.from('profiles').select().neq('id', widget.ids == null ? me : '00000000-0000-0000-0000-000000000000').order('name', ascending: true);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(widget.title)),
+        body: Column(children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              decoration: const InputDecoration(hintText: 'بحث', prefixIcon: Icon(Icons.search)),
+              onChanged: (v) => setState(() => q = v.toLowerCase()),
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder(
+              future: all,
+              builder: (_, s) => !s.hasData
+                  ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
+                  : ListView(children: [
+                      for (final p in s.data!)
+                        if ((widget.ids?.contains(p['id']) ?? true) && p['name'].toLowerCase().contains(q))
+                          ListTile(
+                            leading: Avatar(p),
+                            title: nameOf(p),
+                            onTap: () => Navigator.push(
+                                context, MaterialPageRoute(builder: (_) => ViewProfile(p['id']))),
+                          ),
+                    ]),
+            ),
+          ),
+        ]),
+      );
+}
+
+class Compose extends StatefulWidget {
+  const Compose({super.key});
+  @override
+  State<Compose> createState() => _ComposeState();
+}
+
+class _ComposeState extends State<Compose> {
+  final input = TextEditingController();
+  String? image;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('منشور جديد')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          TextField(controller: input, maxLength: 280, maxLines: 4,
+              decoration: const InputDecoration(hintText: 'ماذا يحدث؟')),
+          if (image != null) Image.network(image!, height: 220),
+          TextButton.icon(
+            icon: const Icon(Icons.image),
+            label: const Text('إضافة صورة'),
+            onPressed: () async {
+              final url = await pickAndUpload(context);
+              if (url != null && mounted) setState(() => image = url);
+            },
+          ),
+          FilledButton(
+            child: const Text('نشر'),
+            onPressed: () async {
+              try {
+                await db.from('posts').insert({'body': input.text.trim(), 'image': image});
+                if (context.mounted) Navigator.pop(context);
+              } catch (e) {
+                if (context.mounted) toast(context, 'تعذر النشر: $e');
+              }
+            },
           ),
         ]),
       );
