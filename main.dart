@@ -8,7 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 // ضع هنا بيانات مشروعك من Supabase
 const supabaseUrl = 'https://lzrocesonykqnppqkedn.supabase.co';
-const supabaseKey = String.fromEnvironment('sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf'); // يأتي من build.yml
+const supabaseKey = 'sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf'; // المفتاح العام
 const secretMark = '\u2063';
 
 SupabaseClient get db => Supabase.instance.client;
