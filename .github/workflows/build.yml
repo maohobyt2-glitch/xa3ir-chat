@@ -1,5 +1,7 @@
 name: build
 on: [push, workflow_dispatch]
+env:
+  KEY: sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -11,9 +13,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter create --project-name xa3ir_chat --platforms=android .
-      - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
+      - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
       - run: printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
-      - run: flutter build apk --release
+      - run: flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
       - uses: actions/upload-artifact@v4
         with:
           name: apk
@@ -27,7 +29,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter create --project-name xa3ir_chat --platforms=windows .
-      - run: flutter build windows --release
+      - run: flutter build windows --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
       - uses: actions/upload-artifact@v4
         with:
           name: windows
