@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -66,7 +67,13 @@ void toast(BuildContext c, String text) =>
 
 Future<String?> pickAndUpload(BuildContext context) async {
   try {
-    final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1280, imageQuality: 70);
+    XFile? f;
+    if (Platform.isWindows) {
+      final r = await FilePicker.platform.pickFiles(type: FileType.image);
+      if (r != null) f = XFile(r.files.single.path!);
+    } else {
+      f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1280, imageQuality: 70);
+    }
     if (f == null) return null;
     final bytes = await f.readAsBytes();
     final ext = f.name.split('.').last.toLowerCase();
@@ -114,7 +121,7 @@ class _LoginState extends State<Login> {
           context,
           e.message.contains('Invalid login')
               ? 'اسم المستخدم أو كلمة المرور غير صحيحة'
-              : e.message.contains('already registered')
+              : e.message.contains('already registered') || e.message.contains('Database error')
                   ? 'اسم المستخدم محجوز'
                   : e.message);
     }
@@ -229,9 +236,18 @@ Widget nameOf(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, chi
             style: TextStyle(color: p['name_color'] == null ? null : Color(p['name_color']))),
       ),
       if (p['is_developer'] == true)
-        const Padding(
-          padding: EdgeInsetsDirectional.only(start: 4),
-          child: Tooltip(message: 'المطور', child: Icon(Icons.verified, color: Colors.amber, size: 18)),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 4),
+          child: Tooltip(
+              message: 'المطور',
+              child: ShaderMask(
+                  shaderCallback: (r) => const LinearGradient(colors: [Colors.amber, mint, Colors.cyan]).createShader(r),
+                  child: const Icon(Icons.verified, color: Colors.white, size: 22))),
+        )
+      else if (p['badge'] != null && DateTime.parse(p['badge_until']).isAfter(DateTime.now()))
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 4),
+          child: Icon(Icons.verified, size: 17, color: p['badge'] == 'pink' ? mint : Colors.lightBlue),
         ),
     ]);
 
@@ -458,14 +474,12 @@ class _ChatState extends State<Chat> {
   }
 
   final rec = AudioRecorder();
-  final player = AudioPlayer();
   bool recording = false, secret = false;
   int? revealed;
 
   @override
   void dispose() {
     rec.dispose();
-    player.dispose();
     super.dispose();
   }
 
@@ -500,10 +514,7 @@ class _ChatState extends State<Chat> {
 
   Widget content(Map<String, dynamic> m) {
     if (m['audio'] != null) {
-      return TextButton.icon(
-          onPressed: () => player.play(UrlSource(m['audio'])),
-          icon: const Icon(Icons.play_circle, size: 32),
-          label: const Text('رسالة صوتية'));
+      return Voice(m['audio'], key: ValueKey(m['id']));
     }
     if (m['image'] != null) {
       return ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220));
@@ -803,6 +814,17 @@ class _ViewProfileState extends State<ViewProfile> {
                   ]),
                 ),
                 Center(child: nameOf(p!)),
+                Center(child: Text('@${p!['username'] ?? ''}', textDirection: TextDirection.ltr)),
+                if (admin && widget.id != me)
+                  Wrap(alignment: WrapAlignment.center, children: [
+                    for (final b in const {'blue': 'توثيق أزرق لشهر', 'pink': 'توثيق وردي لشهر'}.entries)
+                      TextButton(
+                          onPressed: () async {
+                            await db.rpc('set_badge', params: {'target': widget.id, 'kind': b.key});
+                            load();
+                          },
+                          child: Text(b.value)),
+                  ]),
                 if (p!['bio'] != '') Center(child: Text(p!['bio'])),
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -941,22 +963,38 @@ class _PostsState extends State<Posts> {
                 if (!s.hasData) return const Center(child: CircularProgressIndicator());
                 return ListView(children: [
                   for (final x in s.data!)
-                    Card(
-                      color: panel,
-                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                      child: ListTile(
-                        leading: Avatar(x['profiles']),
-                        title: nameOf(x['profiles']),
-                        subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(x['body']),
-                          if (x['image'] != null) Image.network(x['image'], height: 220, fit: BoxFit.cover),
-                        ]),
-                        trailing: admin || x['author'] == me
-                            ? IconButton(
+                    Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                          color: panel,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(color: violet.withOpacity(0.35))),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          Avatar(x['profiles']),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              nameOf(x['profiles']),
+                              Text('@${x['profiles']['username'] ?? ''} · ${x['created_at'].substring(0, 10)}',
+                                  textDirection: TextDirection.ltr, style: Theme.of(context).textTheme.labelSmall),
+                            ]),
+                          ),
+                          if (admin || x['author'] == me)
+                            IconButton(
                                 icon: const Icon(Icons.delete_outline),
-                                onPressed: () => run(() => db.from('posts').delete().eq('id', x['id'])))
-                            : null,
-                      ),
+                                onPressed: () => run(() => db.from('posts').delete().eq('id', x['id']))),
+                        ]),
+                        if (x['body'] != '')
+                          Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Text(x['body'], style: Theme.of(context).textTheme.titleMedium)),
+                        if (x['image'] != null)
+                          ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: Image.network(x['image'], width: double.infinity, height: 260, fit: BoxFit.cover)),
+                      ]),
                     ),
                 ]);
               },
@@ -994,7 +1032,7 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) => Scaffold(
         body: KeyedSubtree(
           key: ValueKey('$tab-$version'),
-          child: [const Home(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me)][tab],
+          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me)][tab],
         ),
         bottomNavigationBar: NavigationBar(
           backgroundColor: night,
@@ -1009,7 +1047,7 @@ class _ShellState extends State<Shell> {
             if (mounted) setState(() => version++);
           },
           destinations: const [
-            NavigationDestination(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
+            NavigationDestination(icon: Icon(Icons.chat_bubble_rounded), label: 'الرسائل'),
             NavigationDestination(icon: Icon(Icons.search), label: 'البحث'),
             NavigationDestination(icon: Icon(Icons.add_box, color: mint, size: 36), label: 'نشر'),
             NavigationDestination(icon: Icon(Icons.dynamic_feed), label: 'التغريدات'),
@@ -1050,10 +1088,11 @@ class _PeopleState extends State<People> {
                   ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
                   : ListView(children: [
                       for (final p in s.data!)
-                        if ((widget.ids?.contains(p['id']) ?? true) && p['name'].toLowerCase().contains(q))
+                        if ((widget.ids?.contains(p['id']) ?? true) && '${p['name']} ${p['username']}'.toLowerCase().contains(q))
                           ListTile(
                             leading: Avatar(p),
                             title: nameOf(p),
+                            subtitle: Text('@${p['username'] ?? ''}', textDirection: TextDirection.ltr),
                             onTap: () => Navigator.push(
                                 context, MaterialPageRoute(builder: (_) => ViewProfile(p['id']))),
                           ),
@@ -1100,6 +1139,126 @@ class _ComposeState extends State<Compose> {
               }
             },
           ),
+        ]),
+      );
+}
+
+class Messages extends StatelessWidget {
+  const Messages({super.key});
+  @override
+  Widget build(BuildContext context) => const DefaultTabController(
+        length: 2,
+        child: SafeArea(
+          child: Column(children: [
+            Material(color: panel, child: TabBar(tabs: [Tab(text: 'المحادثات'), Tab(text: 'طلبات المراسلة')])),
+            Expanded(child: TabBarView(children: [Home(), Requests()])),
+          ]),
+        ),
+      );
+}
+
+class Requests extends StatefulWidget {
+  const Requests({super.key});
+  @override
+  State<Requests> createState() => _RequestsState();
+}
+
+class _RequestsState extends State<Requests> {
+  late Future<List<Map<String, dynamic>>> list = load();
+
+  Future<List<Map<String, dynamic>>> load() async {
+    final f = await db.from('follows').select().or('follower.eq.$me,followed.eq.$me');
+    final mine = {for (final x in f) if (x['follower'] == me) x['followed']};
+    final ids = [for (final x in f) if (x['followed'] == me && !mine.contains(x['follower'])) x['follower']];
+    return db.from('profiles').select().inFilter('id', ids);
+  }
+
+  Future<void> answer(String id, bool accept) async {
+    try {
+      accept
+          ? await db.from('follows').insert({'followed': id})
+          : await db.from('follows').delete().eq('follower', id).eq('followed', me);
+      if (mounted) setState(() => list = load());
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: FutureBuilder(
+          future: list,
+          builder: (_, s) {
+            if (!s.hasData) {
+              return Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator());
+            }
+            if (s.data!.isEmpty) return const Center(child: Text('لا توجد طلبات'));
+            return ListView(children: [
+              for (final p in s.data!)
+                ListTile(
+                  leading: Avatar(p),
+                  title: nameOf(p),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(icon: const Icon(Icons.check_circle, color: Colors.green), onPressed: () => answer(p['id'], true)),
+                    IconButton(icon: const Icon(Icons.cancel, color: Colors.red), onPressed: () => answer(p['id'], false)),
+                  ]),
+                ),
+            ]);
+          },
+        ),
+      );
+}
+
+class Voice extends StatefulWidget {
+  final String url;
+  const Voice(this.url, {super.key});
+  @override
+  State<Voice> createState() => _VoiceState();
+}
+
+class _VoiceState extends State<Voice> {
+  final player = AudioPlayer();
+  Duration at = Duration.zero, total = Duration.zero;
+  bool playing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    player.onPositionChanged.listen((d) {
+      if (mounted) setState(() => at = d);
+    });
+    player.onDurationChanged.listen((d) {
+      if (mounted) setState(() => total = d);
+    });
+    player.onPlayerStateChanged.listen((x) {
+      if (mounted) setState(() => playing = x == PlayerState.playing);
+    });
+  }
+
+  @override
+  void dispose() {
+    player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 240,
+        child: Row(textDirection: TextDirection.ltr, children: [
+          IconButton.filled(
+            style: IconButton.styleFrom(backgroundColor: Colors.white, foregroundColor: violet),
+            icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+            onPressed: () => playing ? player.pause() : player.play(UrlSource(widget.url)),
+          ),
+          Expanded(
+            child: LinearProgressIndicator(
+              value: total.inMilliseconds == 0 ? 0 : (at.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0),
+              color: Colors.white,
+              backgroundColor: Colors.white24,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text('${at.inMinutes}:${(at.inSeconds % 60).toString().padLeft(2, '0')}'),
         ]),
       );
 }
