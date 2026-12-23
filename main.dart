@@ -717,7 +717,17 @@ class _ViewProfileState extends State<ViewProfile> {
     load();
   }
 
+  String? error;
+
   Future<void> load() async {
+    try {
+      await fetch();
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  Future<void> fetch() async {
     final v = await db.from('profiles').select().eq('id', widget.id).single();
     final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
     final f = await db.from('follows').select().or('follower.eq.${widget.id},followed.eq.${widget.id}');
@@ -756,7 +766,7 @@ class _ViewProfileState extends State<ViewProfile> {
             }),
         ]),
         body: p == null
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(child: error == null ? const CircularProgressIndicator() : SelectableText(error!))
             : ListView(children: [
                 SizedBox(
                   height: 250,
