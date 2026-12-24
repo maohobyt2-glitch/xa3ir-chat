@@ -15,7 +15,10 @@ jobs:
       - run: flutter create --project-name xa3ir_chat --platforms=android .
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
       - run: printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
-      - run: sed -i 's/compileSdk = .*/compileSdk = 36/; s/compileSdkVersion .*/compileSdkVersion 36/' android/app/build.gradle.kts
+      - run: |
+          sed -i -E 's/(compileSdk\s*=\s*).*/\136/; s/(compileSdkVersion\s+).*/\136/' android/app/build.gradle.kts
+          python3 -c 'from pathlib import Path; p=Path("android/app/build.gradle.kts"); p.write_text(p.read_text().replace("flutter.compileSdkVersion","36"))'
+          grep -n "compileSdk" android/app/build.gradle.kts || true
       - run: flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
       - uses: actions/upload-artifact@v4
         with:
