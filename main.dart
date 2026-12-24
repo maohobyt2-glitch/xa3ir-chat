@@ -73,7 +73,7 @@ Future<void> main() async {
     ),
     home: StreamBuilder(
       stream: db.auth.onAuthStateChange,
-      builder: (_, __) => db.auth.currentSession == null ? const Login() : Gate(key: ValueKey(me)),
+      builder: (_, __) => db.auth.currentSession == null ? const Login() : Door(key: ValueKey(me)),
     ),
   ));
 }
@@ -549,7 +549,7 @@ class _ChatState extends State<Chat> {
           child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220)));
     }
     final String body = m['body'];
-    if (!body.startsWith(secretMark)) return Text(body);
+    if (!body.startsWith(secretMark)) return linkText(context, body);
     return GestureDetector(
       onTapDown: (_) => setState(() => revealed = m['id']),
       onTapUp: (_) => setState(() => revealed = null),
@@ -629,8 +629,11 @@ class _ChatState extends State<Chat> {
               child: Row(children: [
                 PopupMenuButton<String>(
                   icon: Icon(secret ? Icons.visibility_off : Icons.add_circle, color: mint, size: 30),
-                  onSelected: (v) => v == 'image' ? sendImage() : setState(() => secret = !secret),
+                                   onSelected: (v) => v == 'letter'
+                      ? writeLetter(context, widget.other['id'])
+                      : v == 'image' ? sendImage() : setState(() => secret = !secret),
                   itemBuilder: (_) => [
+                                        if (!isGroup) const PopupMenuItem(value: 'letter', child: Text('⏳ رسالة مؤجلة')),
                     const PopupMenuItem(value: 'image', child: Text('🖼️ إرسال صورة')),
                     PopupMenuItem(value: 'secret', child: Text(secret ? '🕶 إيقاف الحبر السري' : '🕶 الحبر السري')),
                   ],
@@ -1036,7 +1039,9 @@ class _SettingsState extends State<Settings> {
           ],
           if (p?['is_developer'] == true)
             item(Icons.gavel, 'الطعون',
-                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Appeals()))),
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Pleas()))),
+                    item(Icons.lock_clock, 'الرسائل المؤجلة',
+              () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Letters()))),
           head('الجلسة'),
           item(Icons.logout, 'تسجيل الخروج', () {
             Navigator.pop(context);
@@ -1118,7 +1123,7 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) => Scaffold(
         body: KeyedSubtree(
           key: ValueKey('$tab-$version'),
-          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me), const Reels()][tab],
+          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me), const Watch()][tab],
         ),
         bottomNavigationBar: NavigationBar(
           backgroundColor: night,
