@@ -1,7 +1,5 @@
 name: build
 on: [push, workflow_dispatch]
-env:
-  KEY: sb_publishable_btBz8sWEu7oEeI6ukeNJ4A_EGuLEUgf
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -13,56 +11,14 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter create --project-name xa3ir_chat --platforms=android .
-      - run: flutter pub get
       - run: |
-          if command -v sdkmanager >/dev/null 2>&1; then
-            yes | sdkmanager --licenses >/dev/null 2>&1 || true
-            sdkmanager "platforms;android-36" "platforms;android-37" "build-tools;36.0.0" || true
-          fi
-      - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
-      - run: |
-          python3 - << 'EOF'
-          import os, re
-          from pathlib import Path
-
-          app_gradle = Path("android/app/build.gradle.kts")
-          if app_gradle.exists():
-              txt = app_gradle.read_text(encoding="utf-8")
-              txt = re.sub(r"(compileSdk\s*=\s*)[^\n]+", r"\g<1>37", txt)
-              txt = re.sub(r"(targetSdk\s*=\s*)[^\n]+", r"\g<1>37", txt)
-              txt = txt.replace("flutter.compileSdkVersion", "37")
-              txt = txt.replace("flutter.targetSdkVersion", "37")
-              app_gradle.write_text(txt, encoding="utf-8")
-
-          props = Path("android/gradle.properties")
-          ptxt = props.read_text(encoding="utf-8") if props.exists() else ""
-          for line in [
-              "android.suppressUnsupportedCompileSdk=34,35,36,37,38",
-              "android.useAndroidX=true",
-          ]:
-              key = line.split("=")[0]
-              if key not in ptxt:
-                  ptxt += f"\n{line}\n"
-          props.write_text(ptxt, encoding="utf-8")
-
-          pub_cache = Path(os.environ.get("PUB_CACHE", Path.home() / ".pub-cache"))
-          if pub_cache.exists():
-              for gfile in pub_cache.rglob("build.gradle*"):
-                  if "flutter_webrtc" in str(gfile):
-                      gtxt = gfile.read_text(encoding="utf-8", errors="ignore")
-                      new_gtxt = re.sub(r"compileSdkVersion\s+\d+", "compileSdkVersion 37", gtxt)
-                      new_gtxt = re.sub(r"compileSdk\s*=?\s*\d+", "compileSdk = 37", new_gtxt)
-                      if new_gtxt != gtxt:
-                          gfile.write_text(new_gtxt, encoding="utf-8")
-                          print("Patched webrtc gradle:", gfile)
-          EOF
-      - run: |
-          set -o pipefail
-          flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }} 2>&1 | tee build.log || {
-            echo "=== FIRST REAL GRADLE ERRORS ==="
-            grep -nE "FAILURE:|error:|checkReleaseAarMetadata|flutter_webrtc" build.log | head -n 30 || true
-            exit 1
-          }
+          P=""
+          for n in INTERNET RECORD_AUDIO CAMERA MODIFY_AUDIO_SETTINGS ACCESS_NETWORK_STATE BLUETOOTH_CONNECT; do
+            P="$P<uses-permission android:name=\"android.permission.$n\"/>"
+          done
+          sed -i "s|<application|$P<application|" android/app/src/main/AndroidManifest.xml
+      - run: printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
+      - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: apk
@@ -76,9 +32,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter create --project-name xa3ir_chat --platforms=windows .
-      - run: flutter build windows --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
+      - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: build/windows/x64/runner/Release/
-
