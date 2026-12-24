@@ -14,11 +14,37 @@ jobs:
         with: { channel: stable }
       - run: flutter create --project-name xa3ir_chat --platforms=android .
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
-      - run: printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
       - run: |
-          sed -i -E 's/(compileSdk\s*=\s*).*/\136/; s/(compileSdkVersion\s+).*/\136/' android/app/build.gradle.kts
-          python3 -c 'from pathlib import Path; p=Path("android/app/build.gradle.kts"); p.write_text(p.read_text().replace("flutter.compileSdkVersion","36"))'
-          grep -n "compileSdk" android/app/build.gradle.kts || true
+          python3 - << 'EOF'
+          from pathlib import Path
+
+          app_gradle = Path("android/app/build.gradle.kts")
+          if app_gradle.exists():
+              txt = app_gradle.read_text()
+              txt = txt.replace("flutter.compileSdkVersion", "36")
+              txt = txt.replace("compileSdk = 34", "compileSdk = 36").replace("compileSdk = 35", "compileSdk = 36")
+              if "checkReleaseBuilds = false" not in txt:
+                  txt += "\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n"
+              app_gradle.write_text(txt)
+
+          root_gradle = Path("android/build.gradle.kts")
+          if root_gradle.exists():
+              rtxt = root_gradle.read_text()
+              hook = """
+          subprojects {
+              afterEvaluate { project ->
+                  if (project.hasProperty("android")) {
+                      project.extensions.configure<com.android.build.gradle.BaseExtension>("android") {
+                          compileSdkVersion(36)
+                      }
+                  }
+              }
+          }
+          """
+              hook = "\n".join(line[10:] for line in hook.splitlines())
+              if "compileSdkVersion(36)" not in rtxt:
+                  root_gradle.write_text(rtxt + hook)
+          EOF
       - run: flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
       - uses: actions/upload-artifact@v4
         with:
