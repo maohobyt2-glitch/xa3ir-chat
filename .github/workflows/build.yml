@@ -16,12 +16,12 @@ jobs:
       - run: |
           if command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
-            sdkmanager "platforms;android-36" "platforms;android-37" "build-tools;36.0.0" || true
+            sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
           fi
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
       - run: |
           python3 - << 'EOF'
-          import re
+          import re, textwrap
           from pathlib import Path
 
           app_gradle = Path("android/app/build.gradle.kts")
@@ -49,24 +49,16 @@ jobs:
               stxt = settings.read_text(encoding="utf-8")
               marker = "// xa3ir-force-compile-sdk"
               if marker not in stxt:
-                  block = f"""
-{marker}
-gradle.beforeProject {{
-    plugins.withId("com.android.application") {{
-        extensions.configure<com.android.build.gradle.internal.dsl.BaseAppModuleExtension>("android") {{
-            compileSdk = 36
-            lint {{
-                checkReleaseBuilds = false
-            }}
-        }}
-    }}
-    plugins.withId("com.android.library") {{
-        extensions.configure<com.android.build.gradle.LibraryExtension>("android") {{
-            compileSdk = 36
-        }}
-    }}
-}}
-"""
+                  block = textwrap.dedent("""
+                      // xa3ir-force-compile-sdk
+                      gradle.beforeProject {
+                          plugins.withId("com.android.library") {
+                              extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
+                                  compileSdk = 36
+                              }
+                          }
+                      }
+                  """)
                   settings.write_text(stxt + block, encoding="utf-8")
           EOF
       - run: flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
