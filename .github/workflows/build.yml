@@ -88,7 +88,3 @@ gradle.beforeProject {{
         with:
           name: windows
           path: build/windows/x64/runner/Release/
-
-        with:
-          name: windows
-          path: build/windows/x64/runner/Release/
