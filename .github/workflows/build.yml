@@ -16,34 +16,24 @@ jobs:
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
       - run: |
           python3 - << 'EOF'
+          import re
           from pathlib import Path
 
           app_gradle = Path("android/app/build.gradle.kts")
           if app_gradle.exists():
-              txt = app_gradle.read_text()
-              txt = txt.replace("flutter.compileSdkVersion", "36")
-              txt = txt.replace("compileSdk = 34", "compileSdk = 36").replace("compileSdk = 35", "compileSdk = 36")
+              txt = app_gradle.read_text(encoding="utf-8")
+              txt = re.sub(r"compileSdk\s*=\s*[^\n]+", "compileSdk = 36", txt)
+              txt = re.sub(r"compileSdkVersion\s+[^\n]+", "compileSdkVersion = 36", txt)
+              txt = re.sub(r"targetSdk\s*=\s*[^\n]+", "targetSdk = 36", txt)
               if "checkReleaseBuilds = false" not in txt:
                   txt += "\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n"
-              app_gradle.write_text(txt)
+              app_gradle.write_text(txt, encoding="utf-8")
 
-          root_gradle = Path("android/build.gradle.kts")
-          if root_gradle.exists():
-              rtxt = root_gradle.read_text()
-              hook = """
-          subprojects {
-              afterEvaluate { project ->
-                  if (project.hasProperty("android")) {
-                      project.extensions.configure<com.android.build.gradle.BaseExtension>("android") {
-                          compileSdkVersion(36)
-                      }
-                  }
-              }
-          }
-          """
-              hook = "\n".join(line[10:] for line in hook.splitlines())
-              if "compileSdkVersion(36)" not in rtxt:
-                  root_gradle.write_text(rtxt + hook)
+          props = Path("android/gradle.properties")
+          ptxt = props.read_text(encoding="utf-8") if props.exists() else ""
+          if "android.suppressUnsupportedCompileSdk" not in ptxt:
+              ptxt += "\nandroid.suppressUnsupportedCompileSdk=34,35,36,37\n"
+              props.write_text(ptxt, encoding="utf-8")
           EOF
       - run: flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
       - uses: actions/upload-artifact@v4
