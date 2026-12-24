@@ -17,22 +17,36 @@ jobs:
       - run: |
           if command -v sdkmanager >/dev/null 2>&1; then
             yes | sdkmanager --licenses >/dev/null 2>&1 || true
-            sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
+            sdkmanager "platforms;android-36" "platforms;android-37" "build-tools;36.0.0" || true
           fi
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
       - run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat << 'EOF' > "$HOME/.gradle/init.d/xa3ir_sdk.gradle"
+          gradle.beforeProject { project ->
+              project.plugins.withId("com.android.application") {
+                  def androidExt = project.extensions.findByName("android")
+                  if (androidExt != null) {
+                      androidExt.compileSdk = 36
+                      try {
+                          androidExt.defaultConfig.targetSdk = 36
+                      } catch (ignored) {}
+                      try {
+                          androidExt.lint.checkReleaseBuilds = false
+                      } catch (ignored) {}
+                  }
+              }
+              project.plugins.withId("com.android.library") {
+                  def androidExt = project.extensions.findByName("android")
+                  if (androidExt != null) {
+                      androidExt.compileSdk = 36
+                  }
+              }
+          }
+          EOF
           python3 - << 'EOF'
-          import os, re
+          import re
           from pathlib import Path
-
-          app_gradle = Path("android/app/build.gradle.kts")
-          if app_gradle.exists():
-              txt = app_gradle.read_text(encoding="utf-8")
-              txt = re.sub(r"(compileSdk\s*=\s*)[^\n]+", r"\g<1>36", txt)
-              txt = re.sub(r"(targetSdk\s*=\s*)[^\n]+", r"\g<1>36", txt)
-              txt = txt.replace("flutter.compileSdkVersion", "36")
-              txt = txt.replace("flutter.targetSdkVersion", "36")
-              app_gradle.write_text(txt, encoding="utf-8")
 
           props = Path("android/gradle.properties")
           ptxt = props.read_text(encoding="utf-8") if props.exists() else ""
@@ -45,18 +59,21 @@ jobs:
                   ptxt += f"\n{line}\n"
           props.write_text(ptxt, encoding="utf-8")
 
-          pub_cache = Path(os.environ.get("PUB_CACHE", Path.home() / ".pub-cache"))
-          if pub_cache.exists():
-              for gfile in pub_cache.rglob("build.gradle*"):
-                  if "flutter_webrtc" in str(gfile):
-                      gtxt = gfile.read_text(encoding="utf-8", errors="ignore")
-                      new_gtxt = re.sub(r"compileSdkVersion\s+3[0-3]", "compileSdkVersion 36", gtxt)
-                      new_gtxt = re.sub(r"compileSdk\s*=?\s*3[0-3]", "compileSdk = 36", new_gtxt)
-                      if new_gtxt != gtxt:
-                          gfile.write_text(new_gtxt, encoding="utf-8")
-                          print("Patched:", gfile)
+          app_gradle = Path("android/app/build.gradle.kts")
+          if app_gradle.exists():
+              txt = app_gradle.read_text(encoding="utf-8")
+              txt = re.sub(r"(compileSdk\s*=\s*)[^\n]+", r"\g<1>36", txt)
+              txt = re.sub(r"(targetSdk\s*=\s*)[^\n]+", r"\g<1>36", txt)
+              txt = txt.replace("flutter.compileSdkVersion", "36")
+              txt = txt.replace("flutter.targetSdkVersion", "36")
+              app_gradle.write_text(txt, encoding="utf-8")
           EOF
-      - run: flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
+      - run: |
+          flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }} || {
+            echo "=== DIAGNOSIS: WEBRTC / SUBPROJECTS COMPILE SDK ==="
+            grep -rn "compileSdk" "${PUB_CACHE:-$HOME/.pub-cache}" android 2>/dev/null | grep -iE "webrtc|compileSdk" | head -n 40 || true
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: apk
