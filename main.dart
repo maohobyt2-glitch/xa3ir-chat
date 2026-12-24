@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 import 'package:file_picker/file_picker.dart';
@@ -1563,11 +1565,15 @@ class _ReelsState extends State<Reels> {
       final length = check.value.duration;
       await check.dispose();
       if (length > const Duration(seconds: 60)) throw 'الحد الأقصى دقيقة واحدة';
-      final name = '$me/${DateTime.now().millisecondsSinceEpoch}.mp4';
-      await db.storage.from('reels').upload(name, file, fileOptions: const FileOptions(contentType: 'video/mp4'));
+      final signed = (await db.functions.invoke('sign')).data as Map;
+      final request = http.MultipartRequest('POST', Uri.parse(signed['url']))
+        ..fields.addAll(Map<String, String>.from(signed['fields']))
+        ..files.add(await http.MultipartFile.fromPath('file', path));
+      final response = await http.Response.fromStream(await request.send());
+      if (response.statusCode != 200) throw 'تعذر الرفع: ${response.body}';
       final row = await db
           .from('reels')
-          .insert({'url': db.storage.from('reels').getPublicUrl(name)})
+          .insert({'url': jsonDecode(response.body)['secure_url']})
           .select('id')
           .single();
       if (mounted) toast(context, 'جارٍ فحص المقطع...');
