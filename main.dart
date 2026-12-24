@@ -251,14 +251,19 @@ Widget nameOf(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, chi
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: p['name_color'] == null ? null : Color(p['name_color']))),
       ),
-      if (p['is_developer'] == true)
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 4),
-          child: Tooltip(
-              message: 'المطور',
-              child: ShaderMask(
-                  shaderCallback: (r) => const LinearGradient(colors: [Colors.amber, mint, Colors.cyan]).createShader(r),
-                  child: const Icon(Icons.verified, color: Colors.white, size: 22))),
+            if (p['is_developer'] == true)
+        Container(
+          margin: const EdgeInsetsDirectional.only(start: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFFFFB300), mint, violet]),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: const [BoxShadow(color: Colors.amber, blurRadius: 8)]),
+          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.workspace_premium, size: 14, color: Colors.white),
+            SizedBox(width: 3),
+            Text('المالك', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+          ]),
         )
       else if (p['badge'] != null && DateTime.parse(p['badge_until']).isAfter(DateTime.now()))
         Padding(
