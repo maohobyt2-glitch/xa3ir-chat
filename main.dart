@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'call.dart';
 import 'extra.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -654,7 +654,11 @@ class _ChatState extends State<Chat> {
             Flexible(child: nameOf(widget.other)),
           ])),
           actions: [
-          if (isGroup && widget.other['owner'] == me)
+                    if (!isGroup)
+            IconButton(
+                icon: const Icon(Icons.call),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(widget.other)))),
+            if (isGroup && widget.other['owner'] == me)
             IconButton(tooltip: 'إضافة أعضاء', icon: const Icon(Icons.person_add), onPressed: addMembers),
           if (!isGroup && widget.admin && widget.other['is_developer'] != true)
             IconButton(
@@ -1178,6 +1182,7 @@ class _ShellState extends State<Shell> {
     super.initState();
     prefs.value = {...?db.auth.currentUser?.userMetadata};
     db.rpc('lift_ban').then((_) {}, onError: (_) {});
+    listenCalls(context);
   }
 
   @override
