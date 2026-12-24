@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'extra.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -245,25 +246,80 @@ class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
   }
 }
 
+class _StarburstBadge extends StatelessWidget {
+  final double size;
+  const _StarburstBadge({this.size = 20});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _StarburstPainter()),
+      );
+}
+
+class _StarburstPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final rOuter = size.width * 0.49;
+    final rInner = size.width * 0.37;
+    const teeth = 14;
+
+    final path = Path();
+    for (var i = 0; i < teeth * 2; i++) {
+      final r = i.isEven ? rOuter : rInner;
+      final a = (i * math.pi) / teeth - (math.pi / 2);
+      final x = c.dx + r * math.cos(a);
+      final y = c.dy + r * math.sin(a);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    path.close();
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFFF59E0B), Color(0xFFEC4899), Color(0xFF06B6D4)],
+          begin: Alignment.bottomLeft,
+          end: Alignment.topRight,
+        ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)),
+    );
+
+    final check = Path()
+      ..moveTo(size.width * 0.30, size.height * 0.52)
+      ..lineTo(size.width * 0.45, size.height * 0.67)
+      ..lineTo(size.width * 0.72, size.height * 0.37);
+
+    canvas.drawPath(
+      check,
+      Paint()
+        ..color = const Color(0xFF14111F)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = size.width * 0.11
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 Widget nameOf(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, children: [
       Flexible(
         child: Text(p['name'],
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: p['name_color'] == null ? null : Color(p['name_color']))),
       ),
-            if (p['is_developer'] == true)
-        Container(
-          margin: const EdgeInsetsDirectional.only(start: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFFFFB300), mint, violet]),
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: const [BoxShadow(color: Colors.amber, blurRadius: 8)]),
-          child: const Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.workspace_premium, size: 14, color: Colors.white),
-            SizedBox(width: 3),
-            Text('المالك', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-          ]),
+      if (p['is_developer'] == true)
+        const Padding(
+          padding: EdgeInsetsDirectional.only(start: 6),
+          child: _StarburstBadge(size: 20),
         )
       else if (p['badge'] != null && DateTime.parse(p['badge_until']).isAfter(DateTime.now()))
         Padding(
