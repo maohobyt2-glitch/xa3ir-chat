@@ -22,7 +22,7 @@ jobs:
       - run: sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/><application|' android/app/src/main/AndroidManifest.xml
       - run: |
           python3 - << 'EOF'
-          import re
+          import os, re
           from pathlib import Path
 
           app_gradle = Path("android/app/build.gradle.kts")
@@ -44,12 +44,23 @@ jobs:
               if key not in ptxt:
                   ptxt += f"\n{line}\n"
           props.write_text(ptxt, encoding="utf-8")
+
+          pub_cache = Path(os.environ.get("PUB_CACHE", Path.home() / ".pub-cache"))
+          if pub_cache.exists():
+              for gfile in pub_cache.rglob("build.gradle*"):
+                  if "flutter_webrtc" in str(gfile):
+                      gtxt = gfile.read_text(encoding="utf-8", errors="ignore")
+                      new_gtxt = re.sub(r"compileSdkVersion\s+\d+", "compileSdkVersion 37", gtxt)
+                      new_gtxt = re.sub(r"compileSdk\s*=?\s*\d+", "compileSdk = 37", new_gtxt)
+                      if new_gtxt != gtxt:
+                          gfile.write_text(new_gtxt, encoding="utf-8")
+                          print("Patched webrtc gradle:", gfile)
           EOF
       - run: |
           set -o pipefail
           flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }} 2>&1 | tee build.log || {
             echo "=== FIRST REAL GRADLE ERRORS ==="
-            grep -nE "FAILURE:|error:|compileSdk|flutter_webrtc" build.log | head -n 30 || true
+            grep -nE "FAILURE:|error:|checkReleaseAarMetadata|flutter_webrtc" build.log | head -n 30 || true
             exit 1
           }
       - uses: actions/upload-artifact@v4
@@ -70,3 +81,4 @@ jobs:
         with:
           name: windows
           path: build/windows/x64/runner/Release/
+
