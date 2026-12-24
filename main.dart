@@ -1528,8 +1528,10 @@ class Reels extends StatefulWidget {
 }
 
 class _ReelsState extends State<Reels> {
+  final pages = PageController();
   List<Map<String, dynamic>>? reels;
   bool admin = false, busy = false;
+  int index = 0;
 
   @override
   void initState() {
@@ -1537,14 +1539,25 @@ class _ReelsState extends State<Reels> {
     load();
   }
 
+  @override
+  void dispose() {
+    pages.dispose();
+    super.dispose();
+  }
+
   Future<void> load() async {
     try {
       final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
-      final r = await db.from('reels').select('*, profiles!reels_author_fkey(*)').order('created_at').limit(30);
+      final r = await db
+          .from('reels')
+          .select('*, profiles!reels_author_fkey(*), reel_likes(user_id), reel_comments(id)')
+          .order('created_at')
+          .limit(30);
       if (mounted) {
         setState(() {
           admin = mine['is_developer'] == true;
           reels = r;
+          index = index.clamp(0, r.isEmpty ? 0 : r.length - 1);
         });
       }
     } catch (e) {
@@ -1552,10 +1565,19 @@ class _ReelsState extends State<Reels> {
     }
   }
 
+  void move(int step) {
+    final next = index + step;
+    if (next < 0 || next >= (reels?.length ?? 0)) return;
+    pages.animateToPage(next, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
   Future<void> upload() async {
     final picked = await FilePicker.platform.pickFiles(type: FileType.video);
     final path = picked?.files.single.path;
-    if (path == null) return;
+    if (path == null || !mounted) return;
+    final title = await ask(context, 'عنوان المقطع', '');
+    if (title == null || !mounted) return;
+    if (title.length > 100) return toast(context, 'العنوان حتى 100 حرف');
     setState(() => busy = true);
     try {
       final file = File(path);
@@ -1573,7 +1595,7 @@ class _ReelsState extends State<Reels> {
       if (response.statusCode != 200) throw 'تعذر الرفع: ${response.body}';
       final row = await db
           .from('reels')
-          .insert({'url': jsonDecode(response.body)['secure_url']})
+          .insert({'url': jsonDecode(response.body)['secure_url'], 'title': title})
           .select('id')
           .single();
       if (mounted) toast(context, 'جارٍ فحص المقطع...');
@@ -1594,39 +1616,197 @@ class _ReelsState extends State<Reels> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        floatingActionButton: FloatingActionButton(
-          onPressed: busy ? null : upload,
-          child: busy ? const CircularProgressIndicator() : const Icon(Icons.video_call),
+  Future<void> share(Map<String, dynamic> r) async {
+    try {
+      final f = await db.from('follows').select().or('follower.eq.$me,followed.eq.$me');
+      final mine = {for (final x in f) if (x['follower'] == me) x['followed']};
+      final ids = [for (final x in f) if (x['followed'] == me && mine.contains(x['follower'])) x['follower']];
+      final friends = await db.from('profiles').select('id,name').inFilter('id', ids);
+      if (!mounted) return;
+      final to = await choose(context, {
+        'copy': '🔗 نسخ الرابط',
+        for (final p in friends.take(8)) p['id']: 'إرسال إلى ${p['name']}',
+      });
+      if (to == null) return;
+      final text = '🎬 ${r['title']}\n${r['url']}';
+      if (to == 'copy') {
+        await Clipboard.setData(ClipboardData(text: r['url']));
+      } else {
+        await db.from('messages').insert({'receiver': to, 'body': text});
+      }
+      if (mounted) toast(context, to == 'copy' ? 'نُسخ الرابط' : 'أُرسل');
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Widget action(IconData icon, String label, VoidCallback? tap, [Color? color]) => Column(children: [
+        IconButton(icon: Icon(icon, color: color, size: 28), onPressed: tap),
+        if (label != '') Text(label),
+      ]);
+
+  Widget page(Map<String, dynamic> r) => Column(key: ValueKey(r['id']), children: [
+        ListTile(
+          leading: Avatar(r['profiles']),
+          title: nameOf(r['profiles']),
+          subtitle: r['status'] == 'ok'
+              ? null
+              : Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض: محتوى مخالف'),
         ),
-        body: reels == null
-            ? const Center(child: CircularProgressIndicator())
-            : reels!.isEmpty
-                ? const Center(child: Text('لا توجد ريلز بعد'))
-                : PageView(scrollDirection: Axis.vertical, children: [
-                    for (final r in reels!)
-                      Column(key: ValueKey(r['id']), children: [
-                        ListTile(
-                          leading: Avatar(r['profiles']),
-                          title: nameOf(r['profiles']),
-                          subtitle: r['status'] == 'ok'
-                              ? null
-                              : Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض: محتوى مخالف'),
-                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                            if (admin && r['status'] != 'ok')
-                              IconButton(
-                                  icon: const Icon(Icons.check_circle, color: Colors.green),
-                                  onPressed: () => run(() => db.rpc('review_reel', params: {'reel': r['id']}))),
-                            if (admin || r['author'] == me)
-                              IconButton(
-                                  icon: const Icon(Icons.delete_outline),
-                                  onPressed: () => run(() => db.from('reels').delete().eq('id', r['id']))),
-                          ]),
-                        ),
-                        Expanded(child: Clip1(r['url'])),
-                      ]),
+        Expanded(child: Clip1(r['url'])),
+        if (r['title'] != '')
+          Padding(padding: const EdgeInsets.all(8), child: Text(r['title'], maxLines: 2)),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final list = reels;
+    final r = list == null || list.isEmpty ? null : list[index];
+    final liked = r != null && (r['reel_likes'] as List).any((l) => l['user_id'] == me);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: SafeArea(
+            child: Row(children: [
+              Expanded(
+                child: list == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : list.isEmpty
+                        ? const Center(child: Text('لا توجد ريلز بعد'))
+                        : PageView(
+                            controller: pages,
+                            scrollDirection: Axis.vertical,
+                            onPageChanged: (i) => setState(() => index = i),
+                            children: [for (final x in list) page(x)],
+                          ),
+              ),
+              SizedBox(
+                width: 60,
+                child: SingleChildScrollView(
+                  child: Column(children: [
+                    if (Platform.isWindows) ...[
+                      action(Icons.keyboard_arrow_up, '', () => move(-1)),
+                      action(Icons.keyboard_arrow_down, '', () => move(1)),
+                    ],
+                    if (r != null) ...[
+                      action(
+                          liked ? Icons.favorite : Icons.favorite_border,
+                          '${(r['reel_likes'] as List).length}',
+                          () => run(() async => liked
+                              ? await db.from('reel_likes').delete().eq('reel_id', r['id']).eq('user_id', me)
+                              : await db.from('reel_likes').insert({'reel_id': r['id']})),
+                          liked ? Colors.red : null),
+                      action(Icons.mode_comment_outlined, '${(r['reel_comments'] as List).length}', () async {
+                        await showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            builder: (_) => ReelComments(r['id'], admin));
+                        load();
+                      }),
+                      action(Icons.share, '', () => share(r)),
+                      if (admin && r['status'] != 'ok')
+                        action(Icons.check_circle, '',
+                            () => run(() => db.rpc('review_reel', params: {'reel': r['id']})), Colors.green),
+                      if (admin || r['author'] == me)
+                        action(Icons.delete_outline, '',
+                            () => run(() => db.from('reels').delete().eq('id', r['id']))),
+                    ],
+                    busy
+                        ? const CircularProgressIndicator()
+                        : action(Icons.video_call, '', () {
+                            upload();
+                          }, mint),
                   ]),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ReelComments extends StatefulWidget {
+  final int id;
+  final bool admin;
+  const ReelComments(this.id, this.admin, {super.key});
+  @override
+  State<ReelComments> createState() => _ReelCommentsState();
+}
+
+class _ReelCommentsState extends State<ReelComments> {
+  final input = TextEditingController();
+  List<Map<String, dynamic>> comments = [];
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final c = await db
+          .from('reel_comments')
+          .select('*, profiles!reel_comments_author_fkey(*)')
+          .eq('reel_id', widget.id)
+          .order('created_at', ascending: true);
+      if (mounted) setState(() => comments = c);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  void send() {
+    final text = input.text.trim();
+    if (text.isEmpty) return;
+    run(() async {
+      await db.from('reel_comments').insert({'reel_id': widget.id, 'body': text});
+      input.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: SizedBox(
+          height: 400,
+          child: Column(children: [
+            Expanded(
+              child: ListView(children: [
+                for (final c in comments)
+                  ListTile(
+                    leading: Avatar(c['profiles']),
+                    title: nameOf(c['profiles']),
+                    subtitle: Text(c['body']),
+                    trailing: widget.admin || c['author'] == me
+                        ? IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => run(() => db.from('reel_comments').delete().eq('id', c['id'])))
+                        : null,
+                  ),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: TextField(
+                controller: input,
+                maxLength: 300,
+                onSubmitted: (_) => send(),
+                decoration: InputDecoration(
+                    hintText: 'اكتب تعليقاً',
+                    suffixIcon: IconButton(icon: const Icon(Icons.send), onPressed: send)),
+              ),
+            ),
+          ]),
+        ),
       );
 }
 
