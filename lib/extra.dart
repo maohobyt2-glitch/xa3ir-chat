@@ -1,0 +1,468 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
+import 'main.dart';
+
+void go(BuildContext c, Widget page) => Navigator.push(c, MaterialPageRoute(builder: (_) => page));
+String when(DateTime t) => '${t.year}/${t.month}/${t.day} ${t.hour}:${t.minute.toString().padLeft(2, '0')}';
+
+// رابط مقطع داخل المحادثة يفتح المقطع في التطبيق
+Widget linkText(BuildContext context, String body) {
+  final url = RegExp(r'https://res\.cloudinary\.com/rfdajetc/video/\S+\.mp4').firstMatch(body)?.group(0);
+  if (url == null) return Text(body);
+  return TextButton.icon(
+    onPressed: () => go(context, Watch(open: url)),
+    icon: const Icon(Icons.play_circle, size: 32),
+    label: Text(body.replaceAll(url, '').trim()),
+  );
+}
+
+class Watch extends StatefulWidget {
+  final String? open;
+  const Watch({super.key, this.open});
+  @override
+  State<Watch> createState() => _WatchState();
+}
+
+class _WatchState extends State<Watch> {
+  final pages = PageController();
+  List<Map<String, dynamic>>? reels;
+  bool admin = false, busy = false;
+  int index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
+      var q = db.from('reels').select('*, profiles!reels_author_fkey(*), reel_likes(user_id), reel_comments(id)');
+      if (widget.open != null) q = q.eq('url', widget.open!);
+      final r = await q.order('created_at').limit(30);
+      if (!mounted) return;
+      final first = reels == null;
+      setState(() {
+        admin = mine['is_developer'] == true;
+        reels = r;
+        index = index.clamp(0, r.isEmpty ? 0 : r.length - 1);
+      });
+      if (first) seen(0);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  void seen(int i) {
+    if (i < (reels?.length ?? 0)) db.rpc('watched', params: {'reel': reels![i]['id']}).then((_) {}, onError: (_) {});
+  }
+
+  void move(int step) {
+    final next = index + step;
+    if (next < 0 || next >= (reels?.length ?? 0)) return;
+    pages.animateToPage(next, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      await load();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> upload() async {
+    final picked = await FilePicker.platform.pickFiles(type: FileType.video);
+    final path = picked?.files.single.path;
+    if (path == null || !mounted) return;
+    final title = await ask(context, 'عنوان المقطع', '');
+    if (title == null || !mounted) return;
+    setState(() => busy = true);
+    await run(() async {
+      if (title.length > 100) throw 'العنوان حتى 100 حرف';
+      if (await File(path).length() > 15 * 1024 * 1024) throw 'الحد الأقصى 15 ميغابايت';
+      final check = VideoPlayerController.file(File(path));
+      await check.initialize();
+      final length = check.value.duration;
+      await check.dispose();
+      if (length > const Duration(seconds: 60)) throw 'الحد الأقصى دقيقة واحدة';
+      final signed = (await db.functions.invoke('sign')).data as Map;
+      final request = http.MultipartRequest('POST', Uri.parse(signed['url']))
+        ..fields.addAll(Map<String, String>.from(signed['fields']))
+        ..files.add(await http.MultipartFile.fromPath('file', path));
+      final response = await http.Response.fromStream(await request.send());
+      if (response.statusCode != 200) throw 'تعذر الرفع';
+      final row = await db
+          .from('reels')
+          .insert({'url': jsonDecode(response.body)['secure_url'], 'title': title})
+          .select('id')
+          .single();
+      if (mounted) toast(context, 'جارٍ فحص المقطع...');
+      await db.functions.invoke('moderate', body: {'id': row['id']});
+    });
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> share(Map<String, dynamic> r) => run(() async {
+        final f = await db.from('follows').select().or('follower.eq.$me,followed.eq.$me');
+        final mine = {for (final x in f) if (x['follower'] == me) x['followed']};
+        final ids = [for (final x in f) if (x['followed'] == me && mine.contains(x['follower'])) x['follower']];
+        final friends = await db.from('profiles').select('id,name').inFilter('id', ids);
+        if (!mounted) return;
+        final to = await choose(context, {
+          'copy': '🔗 نسخ الرابط',
+          for (final p in friends.take(8)) p['id']: 'إرسال إلى ${p['name']}',
+        });
+        if (to == null) return;
+        if (to == 'copy') {
+          await Clipboard.setData(ClipboardData(text: r['url']));
+        } else {
+          await db.from('messages').insert({'receiver': to, 'body': '🎬 ${r['title']}\n${r['url']}'});
+        }
+        if (mounted) toast(context, 'تم');
+      });
+
+  Widget act(IconData icon, String label, VoidCallback tap, [Color color = Colors.white]) => Column(children: [
+        IconButton(
+            icon: Icon(icon, color: color.withOpacity(0.9), size: 28, shadows: const [Shadow(blurRadius: 8)]),
+            onPressed: tap),
+        if (label != '') Text(label, style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 8)])),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final list = reels;
+    final r = list == null || list.isEmpty ? null : list[index];
+    final liked = r != null && (r['reel_likes'] as List).any((l) => l['user_id'] == me);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(children: [
+            if (list == null)
+              const Center(child: CircularProgressIndicator())
+            else if (list.isEmpty)
+              const Center(child: Text('لا توجد ريلز'))
+            else
+              PageView(
+                controller: pages,
+                scrollDirection: Axis.vertical,
+                onPageChanged: (i) {
+                  setState(() => index = i);
+                  seen(i);
+                },
+                children: [for (final x in list) Player(x['url'], key: ValueKey(x['id']))],
+              ),
+            if (r != null)
+              Positioned(
+                left: 12,
+                right: 70,
+                bottom: 64,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [Avatar(r['profiles']), const SizedBox(width: 8), Flexible(child: nameOf(r['profiles']))]),
+                  if (r['title'] != '') Text(r['title'], maxLines: 2),
+                  if (r['status'] != 'ok') Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض'),
+                ]),
+              ),
+            Positioned(
+              left: null,
+              right: 4,
+              bottom: 64,
+              child: Column(children: [
+                if (Platform.isWindows) ...[
+                  act(Icons.keyboard_arrow_up, '', () => move(-1)),
+                  act(Icons.keyboard_arrow_down, '', () => move(1)),
+                ],
+                if (r != null) ...[
+                  act(liked ? Icons.favorite : Icons.favorite_border, '${(r['reel_likes'] as List).length}',
+                      () => run(() async => liked
+                          ? await db.from('reel_likes').delete().eq('reel_id', r['id']).eq('user_id', me)
+                          : await db.from('reel_likes').insert({'reel_id': r['id']})),
+                      liked ? Colors.red : Colors.white),
+                  act(Icons.mode_comment, '${(r['reel_comments'] as List).length}', () async {
+                    await showModalBottomSheet(
+                        context: context, isScrollControlled: true, builder: (_) => ReelComments(r['id'], admin));
+                    load();
+                  }),
+                  act(Icons.share, '', () => share(r)),
+                  if (admin && r['status'] != 'ok')
+                    act(Icons.check_circle, '', () => run(() => db.rpc('review_reel', params: {'reel': r['id']})),
+                        Colors.green),
+                  if (admin || r['author'] == me)
+                    act(Icons.delete, '', () => run(() => db.from('reels').delete().eq('id', r['id']))),
+                ],
+                if (widget.open == null) ...[
+                  act(Icons.history, '', () => go(context, const History())),
+                  busy ? const CircularProgressIndicator() : act(Icons.video_call, '', () => upload(), mint),
+                ],
+              ]),
+            ),
+            if (widget.open != null)
+              const Positioned(top: 8, right: 8, child: SafeArea(child: BackButton(color: Colors.white))),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class Player extends StatefulWidget {
+  final String url;
+  const Player(this.url, {super.key});
+  @override
+  State<Player> createState() => _PlayerState();
+}
+
+class _PlayerState extends State<Player> {
+  late final VideoPlayerController video = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+
+  @override
+  void initState() {
+    super.initState();
+    video.initialize().then((_) {
+      if (!mounted) return;
+      video.setLooping(true);
+      video.play();
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    video.dispose();
+    super.dispose();
+  }
+
+  void toggle() => video.value.isPlaying ? video.pause() : video.play();
+  void skip(int s) => video.seekTo(video.value.position + Duration(seconds: s));
+
+  @override
+  Widget build(BuildContext context) {
+    if (!video.value.isInitialized) return const Center(child: CircularProgressIndicator());
+    return Stack(fit: StackFit.expand, children: [
+      GestureDetector(
+        onTap: toggle,
+        child: Center(child: AspectRatio(aspectRatio: video.value.aspectRatio, child: VideoPlayer(video))),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        child: Column(children: [
+          Row(mainAxisAlignment: MainAxisAlignment.center, textDirection: TextDirection.ltr, children: [
+            IconButton(icon: const Icon(Icons.replay_5, color: Colors.white70), onPressed: () => skip(-5)),
+            ValueListenableBuilder(
+              valueListenable: video,
+              builder: (_, v, __) => IconButton(
+                  icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white70),
+                  onPressed: toggle),
+            ),
+            IconButton(icon: const Icon(Icons.forward_5, color: Colors.white70), onPressed: () => skip(5)),
+          ]),
+          VideoProgressIndicator(video, allowScrubbing: true, padding: const EdgeInsets.symmetric(vertical: 8)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+class History extends StatelessWidget {
+  const History({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('سجل المشاهدة')),
+        body: FutureBuilder(
+          future: db.from('reel_views').select('seen_at, reels(url,title)').order('seen_at').limit(50),
+          builder: (_, s) => !s.hasData
+              ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
+              : ListView(children: [
+                  for (final v in s.data!)
+                    if (v['reels'] != null)
+                      ListTile(
+                        leading: const Icon(Icons.play_circle),
+                        title: Text(v['reels']['title'] == '' ? 'مقطع' : v['reels']['title']),
+                        subtitle: Text(when(DateTime.parse(v['seen_at']).toLocal())),
+                        onTap: () => go(context, Watch(open: v['reels']['url'])),
+                      ),
+                ]),
+        ),
+      );
+}
+
+// الرسائل المؤجلة
+Future<void> writeLetter(BuildContext context, String to) async {
+  final body = await ask(context, 'رسالتك المؤجلة', '');
+  if (body == null || body.isEmpty || !context.mounted) return;
+  final now = DateTime.now();
+  final day = await showDatePicker(
+      context: context,
+      initialDate: now.add(const Duration(days: 1)),
+      firstDate: now.add(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 1825)));
+  if (day == null) return;
+  try {
+    await db.from('letters').insert({'receiver': to, 'body': body, 'open_at': day.toUtc().toIso8601String()});
+    if (context.mounted) toast(context, 'ستُفتح في ${when(day)}');
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+  }
+}
+
+class Letters extends StatelessWidget {
+  const Letters({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الرسائل المؤجلة')),
+        body: FutureBuilder(
+          future: db.rpc('my_letters'),
+          builder: (_, s) => !s.hasData
+              ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
+              : ListView(children: [
+                  for (final l in s.data as List)
+                    ListTile(
+                      leading: Icon(l['body'] == null ? Icons.lock_clock : Icons.drafts),
+                      title: Text('${l['mine'] ? 'إلى' : 'من'} ${l['who']}'),
+                      subtitle: Text(
+                          '${l['body'] ?? 'مقفلة'}\nتُفتح: ${when(DateTime.parse(l['open_at']).toLocal())}'),
+                    ),
+                ]),
+        ),
+      );
+}
+
+// شاشة الحظر: طعن واحد فقط
+class Door extends StatefulWidget {
+  const Door({super.key});
+  @override
+  State<Door> createState() => _DoorState();
+}
+
+class _DoorState extends State<Door> {
+  late Future<Map<String, dynamic>> mine = load();
+  final text = TextEditingController();
+
+  Future<Map<String, dynamic>> load() async {
+    try {
+      await db.rpc('lift_ban');
+    } catch (_) {}
+    final p = await db.from('profiles').select().eq('id', me).single();
+    if (p['banned'] == true) p['appeal'] = await db.from('appeals').select().eq('user_id', me).maybeSingle();
+    return p;
+  }
+
+  void reload() => setState(() {
+        mine = load();
+      });
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+        future: mine,
+        builder: (context, s) {
+          final p = s.data;
+          if (p != null && p['banned'] != true) return const Shell();
+          if (p == null && !s.hasError) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          final until = p?['banned_until'];
+          return Scaffold(
+            body: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(children: [
+                  const Icon(Icons.block, size: 72, color: Colors.red),
+                  Text(p == null ? 'تعذر الاتصال' : 'تم حظر حسابك',
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  if (p != null)
+                    Text(until == null ? 'المدة: إلى الأبد' : 'ينتهي: ${when(DateTime.parse(until).toLocal())}'),
+                  const SizedBox(height: 24),
+                  if (p != null && p['appeal'] == null) ...[
+                    const Text('لك طعن واحد فقط'),
+                    TextField(controller: text, maxLength: 500, maxLines: 3),
+                    FilledButton(
+                        onPressed: () async {
+                          if (text.text.trim().isEmpty) return;
+                          try {
+                            await db.from('appeals').insert({'body': text.text.trim()});
+                            reload();
+                          } catch (e) {
+                            if (context.mounted) toast(context, '$e');
+                          }
+                        },
+                        child: const Text('تقديم طعن')),
+                  ],
+                  if (p?['appeal'] != null)
+                    Text(p!['appeal']['rejected'] == true ? 'رُفض طعنك' : 'طعنك قيد المراجعة'),
+                  OutlinedButton(onPressed: reload, child: const Text('تحديث')),
+                  TextButton(onPressed: () => db.auth.signOut(), child: const Text('الدخول بحساب آخر')),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+}
+
+class Pleas extends StatefulWidget {
+  const Pleas({super.key});
+  @override
+  State<Pleas> createState() => _PleasState();
+}
+
+class _PleasState extends State<Pleas> {
+  late Future<List<Map<String, dynamic>>> list = load();
+
+  Future<List<Map<String, dynamic>>> load() =>
+      db.from('appeals').select('*, profiles(*)').eq('rejected', false).order('created_at');
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      if (mounted) {
+        setState(() {
+          list = load();
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الطعون')),
+        body: FutureBuilder(
+          future: list,
+          builder: (_, s) => !s.hasData
+              ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
+              : ListView(children: [
+                  for (final a in s.data!)
+                    ListTile(
+                      leading: Avatar(a['profiles']),
+                      title: nameOf(a['profiles']),
+                      subtitle: Text(a['body']),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(
+                            icon: const Icon(Icons.lock_open, color: Colors.green),
+                            onPressed: () =>
+                                run(() => db.rpc('set_ban_for', params: {'target': a['user_id'], 'days': 0}))),
+                        IconButton(
+                            icon: const Icon(Icons.close, color: Colors.red),
+                            onPressed: () => run(() =>
+                                db.from('appeals').update({'rejected': true}).eq('user_id', a['user_id']))),
+                      ]),
+                    ),
+                ]),
+        ),
+      );
+}
