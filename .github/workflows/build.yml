@@ -22,18 +22,39 @@ jobs:
           app_gradle = Path("android/app/build.gradle.kts")
           if app_gradle.exists():
               txt = app_gradle.read_text(encoding="utf-8")
-              txt = re.sub(r"compileSdk\s*=\s*[^\n]+", "compileSdk = 36", txt)
-              txt = re.sub(r"compileSdkVersion\s+[^\n]+", "compileSdkVersion = 36", txt)
-              txt = re.sub(r"targetSdk\s*=\s*[^\n]+", "targetSdk = 36", txt)
+              txt = re.sub(r"(compileSdk\s*=\s*)[^\n]+", r"\g<1>37", txt)
+              txt = re.sub(r"(compileSdkVersion\s*=?\s*)[^\n]+", r"\g<1>37", txt)
+              txt = re.sub(r"(targetSdk\s*=\s*)[^\n]+", r"\g<1>37", txt)
               if "checkReleaseBuilds = false" not in txt:
                   txt += "\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n"
               app_gradle.write_text(txt, encoding="utf-8")
+              print("=== app/build.gradle.kts SDK lines ===")
+              for line in txt.splitlines():
+                  if "sdk" in line.lower():
+                      print(line)
 
           props = Path("android/gradle.properties")
           ptxt = props.read_text(encoding="utf-8") if props.exists() else ""
           if "android.suppressUnsupportedCompileSdk" not in ptxt:
               ptxt += "\nandroid.suppressUnsupportedCompileSdk=34,35,36,37\n"
               props.write_text(ptxt, encoding="utf-8")
+
+          settings = Path("android/settings.gradle.kts")
+          if settings.exists():
+              stxt = settings.read_text(encoding="utf-8")
+              marker = "// xa3ir-subprojects-sdk"
+              if marker not in stxt:
+                  stxt += f"""
+          {marker}
+          gradle.beforeProject {{
+              plugins.withId("com.android.library") {{
+                  extensions.configure<com.android.build.gradle.LibraryExtension>("android") {{
+                      compileSdk = 37
+                  }}
+              }}
+          }}
+          """.replace("          ", "")
+                  settings.write_text(stxt, encoding="utf-8")
           EOF
       - run: flutter build apk --release --dart-define=SUPABASE_KEY=${{ env.KEY }}
       - uses: actions/upload-artifact@v4
