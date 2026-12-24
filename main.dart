@@ -72,7 +72,7 @@ Future<void> main() async {
     ),
     home: StreamBuilder(
       stream: db.auth.onAuthStateChange,
-      builder: (_, __) => db.auth.currentSession == null ? const Login() : const Shell(),
+      builder: (_, __) => db.auth.currentSession == null ? const Login() : Gate(key: ValueKey(me)),
     ),
   ));
 }
@@ -1033,6 +1033,9 @@ class _SettingsState extends State<Settings> {
               }
             }),
           ],
+          if (p?['is_developer'] == true)
+            item(Icons.gavel, 'الطعون',
+                () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Appeals()))),
           head('الجلسة'),
           item(Icons.logout, 'تسجيل الخروج', () {
             Navigator.pop(context);
@@ -1846,4 +1849,132 @@ class _Clip1State extends State<Clip1> {
           onTap: () => video.value.isPlaying ? video.pause() : video.play(),
           child: Center(child: AspectRatio(aspectRatio: video.value.aspectRatio, child: VideoPlayer(video))),
         );
+}
+
+class Gate extends StatefulWidget {
+  const Gate({super.key});
+  @override
+  State<Gate> createState() => _GateState();
+}
+
+class _GateState extends State<Gate> {
+  late Future<Map<String, dynamic>> mine = load();
+  final text = TextEditingController();
+
+  Future<Map<String, dynamic>> load() async {
+    try {
+      await db.rpc('lift_ban');
+    } catch (_) {}
+    final p = await db.from('profiles').select().eq('id', me).single();
+    if (p['banned'] == true) {
+      p['sent'] = await db.from('appeals').select().eq('user_id', me).maybeSingle() != null;
+    }
+    return p;
+  }
+
+  void reload() => setState(() => mine = load());
+
+  Future<void> appeal() async {
+    if (text.text.trim().isEmpty) return;
+    try {
+      await db.from('appeals').insert({'body': text.text.trim()});
+      reload();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+        future: mine,
+        builder: (context, s) {
+          final p = s.data;
+          if (p != null && p['banned'] != true) return const Shell();
+          if (p == null && !s.hasError) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          final until = p?['banned_until'] == null ? null : DateTime.parse(p!['banned_until']).toLocal();
+          return Scaffold(
+            body: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(children: [
+                  const Icon(Icons.block, size: 72, color: Colors.red),
+                  const SizedBox(height: 12),
+                  Text(p == null ? 'تعذر الاتصال' : 'تم حظر حسابك',
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  if (p != null)
+                    Text(until == null
+                        ? 'المدة: إلى الأبد'
+                        : 'ينتهي في ${until.year}/${until.month}/${until.day} الساعة ${until.hour}:${until.minute.toString().padLeft(2, '0')}'),
+                  const SizedBox(height: 24),
+                  if (p != null && p['sent'] != true) ...[
+                    TextField(
+                        controller: text,
+                        maxLength: 500,
+                        maxLines: 3,
+                        decoration: const InputDecoration(hintText: 'اكتب سبب الطعن')),
+                    FilledButton(onPressed: appeal, child: const Text('تقديم طعن')),
+                  ],
+                  if (p?['sent'] == true) const Text('وصل طعنك، وهو قيد المراجعة'),
+                  const SizedBox(height: 16),
+                  OutlinedButton(onPressed: reload, child: const Text('تحديث')),
+                  TextButton(onPressed: () => db.auth.signOut(), child: const Text('الدخول بحساب آخر')),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+}
+
+class Appeals extends StatefulWidget {
+  const Appeals({super.key});
+  @override
+  State<Appeals> createState() => _AppealsState();
+}
+
+class _AppealsState extends State<Appeals> {
+  late Future<List<Map<String, dynamic>>> list = load();
+
+  Future<List<Map<String, dynamic>>> load() => db.from('appeals').select('*, profiles(*)').order('created_at');
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      if (mounted) setState(() => list = load());
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الطعون')),
+        body: FutureBuilder(
+          future: list,
+          builder: (_, s) {
+            if (!s.hasData) {
+              return Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator());
+            }
+            if (s.data!.isEmpty) return const Center(child: Text('لا توجد طعون'));
+            return ListView(children: [
+              for (final a in s.data!)
+                ListTile(
+                  leading: Avatar(a['profiles']),
+                  title: nameOf(a['profiles']),
+                  subtitle: Text(a['body']),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(
+                        tooltip: 'رفع الحظر',
+                        icon: const Icon(Icons.lock_open, color: Colors.green),
+                        onPressed: () => run(() => db.rpc('set_ban_for', params: {'target': a['user_id'], 'days': 0}))),
+                    IconButton(
+                        tooltip: 'رفض الطعن',
+                        icon: const Icon(Icons.close, color: Colors.red),
+                        onPressed: () => run(() => db.from('appeals').delete().eq('user_id', a['user_id']))),
+                  ]),
+                ),
+            ]);
+          },
+        ),
+      );
 }
