@@ -466,12 +466,85 @@ class _ChatState extends State<Chat> {
   Map<String, dynamic> get target => {isGroup ? 'group_id' : 'receiver': widget.other['id']};
   Map<String, String> names = {};
 
+  static const quickEmojis = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  Map<int, List<Map<String, dynamic>>> reactionsByMsg = {};
+  RealtimeChannel? reactionsChannel;
+
   @override
   void initState() {
     super.initState();
     db.from('profiles').select('id,name').then((list) {
       if (mounted) setState(() => names = {for (final p in list) p['id']: p['name']});
     });
+    loadReactions();
+    reactionsChannel = db.channel('reactions-${widget.other['id']}')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'message_reactions',
+        callback: (_) => loadReactions(),
+      )
+      ..subscribe();
+  }
+
+  Future<void> loadReactions() async {
+    try {
+      final rows = await db.from('message_reactions').select('message_id,user_id,emoji');
+      final grouped = <int, List<Map<String, dynamic>>>{};
+      for (final r in rows) {
+        final mid = (r['message_id'] as num).toInt();
+        grouped.putIfAbsent(mid, () => []).add(Map<String, dynamic>.from(r));
+      }
+      if (mounted) setState(() => reactionsByMsg = grouped);
+    } catch (_) {}
+  }
+
+  Future<void> toggleReaction(int messageId, String emoji) async {
+    final list = reactionsByMsg[messageId] ?? [];
+    final exists = list.any((r) => r['user_id'] == me && r['emoji'] == emoji);
+    try {
+      if (exists) {
+        await db
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', messageId)
+            .eq('user_id', me)
+            .eq('emoji', emoji);
+      } else {
+        await db.from('message_reactions').insert({
+          'message_id': messageId,
+          'user_id': me,
+          'emoji': emoji,
+        });
+      }
+      await loadReactions();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Widget reactionsRow(int messageId) {
+    final list = reactionsByMsg[messageId] ?? [];
+    if (list.isEmpty) return const SizedBox.shrink();
+    final counts = <String, int>{};
+    for (final r in list) {
+      counts[r['emoji']] = (counts[r['emoji']] ?? 0) + 1;
+    }
+    final mine = {for (final r in list) if (r['user_id'] == me) r['emoji']};
+    return Wrap(spacing: 4, children: [
+      for (final e in counts.entries)
+        GestureDetector(
+          onTap: () => toggleReaction(messageId, e.key),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: mine.contains(e.key) ? mint.withOpacity(0.3) : Colors.white10,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text('${e.key} ${e.value}', style: const TextStyle(fontSize: 12)),
+          ),
+        ),
+    ]);
   }
 
   Future<void> addMembers() async {
@@ -519,6 +592,7 @@ class _ChatState extends State<Chat> {
               textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: Colors.white))),
           child: content(m),
         ),
+        reactionsRow((m['id'] as num).toInt()),
         if (prefs.value['time'] != false)
           Text('${t.hour}:${t.minute.toString().padLeft(2, '0')}${m['edited'] == true ? ' · معدلة' : ''}',
               style: Theme.of(context).textTheme.labelSmall),
@@ -529,11 +603,29 @@ class _ChatState extends State<Chat> {
   Future<void> menu(Map<String, dynamic> m) async {
     final body = (m['body'] as String).replaceFirst(secretMark, '');
     final mine = m['sender'] == me;
-    final a = await choose(context, {
-      if (body.isNotEmpty) 'copy': 'نسخ',
-      if (mine && body.isNotEmpty) 'edit': 'تعديل',
-      if (mine) 'delete': 'حذف للجميع',
-    });
+    final a = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Wrap(spacing: 8, children: [
+              for (final e in quickEmojis)
+                InkWell(
+                  onTap: () {
+                    Navigator.pop(c);
+                    toggleReaction((m['id'] as num).toInt(), e);
+                  },
+                  child: Text(e, style: const TextStyle(fontSize: 26)),
+                ),
+            ]),
+          ),
+          if (body.isNotEmpty) ListTile(title: const Text('نسخ'), onTap: () => Navigator.pop(c, 'copy')),
+          if (mine && body.isNotEmpty) ListTile(title: const Text('تعديل'), onTap: () => Navigator.pop(c, 'edit')),
+          if (mine) ListTile(title: const Text('حذف للجميع'), onTap: () => Navigator.pop(c, 'delete')),
+        ]),
+      ),
+    );
     if (!mounted || a == null) return;
     if (a == 'copy') {
       await Clipboard.setData(ClipboardData(text: body));
@@ -567,50 +659,13 @@ class _ChatState extends State<Chat> {
   final rec = AudioRecorder();
   bool recording = false, secret = false;
   int? revealed;
-  static const quickEmojis = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
-  Map<int, List>> reactionsByMsg = {};
-  RealtimeChannel? reactionsChannel;
-
-  Future<void> loadReactions() async {
-    try {
-      final rows = await db.from('message_reactions').select('message_id,user_id,emoji');
-      final grouped = <int, List>>{};
-      for (final r in rows) {
-        final mid = (r['message_id'] as num).toInt();
-        grouped.putIfAbsent(mid, () => []).add(Map<String, dynamic>.from(r));
-      }
-      if (mounted) setState(() => reactionsByMsg = grouped);
-    } catch (_) {}
-  }
-
-  Future<void> toggleReaction(int messageId, String emoji) async {
-    final list = reactionsByMsg[messageId] ?? [];
-    final exists = list.any((r) => r['user_id'] == me && r['emoji'] == emoji);
-    try {
-      if (exists) {
-        await db
-            .from('message_reactions')
-            .delete()
-            .eq('message_id', messageId)
-            .eq('user_id', me)
-            .eq('emoji', emoji);
-      } else {
-        await db.from('message_reactions').insert({
-          'message_id': messageId,
-          'user_id': me,
-          'emoji': emoji,
-        });
-      }
-      await loadReactions();
-    } catch (e) {
-      if (mounted) toast(context, '$e');
-    }
-  }
 
   @override
   void dispose() {
     rec.dispose();
     input.dispose();
+    reactionsChannel?.unsubscribe();
+    if (reactionsChannel != null) db.removeChannel(reactionsChannel!);
     super.dispose();
   }
 
@@ -694,19 +749,19 @@ class _ChatState extends State<Chat> {
             Flexible(child: nameOf(widget.other)),
           ])),
           actions: [
-                    if (!isGroup)
-            IconButton(
-                icon: const Icon(Icons.call),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(widget.other)))),
+            if (!isGroup)
+              IconButton(
+                  icon: const Icon(Icons.call),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(widget.other)))),
             if (isGroup && widget.other['owner'] == me)
-            IconButton(tooltip: 'إضافة أعضاء', icon: const Icon(Icons.person_add), onPressed: addMembers),
-          if (!isGroup && widget.admin && widget.other['is_developer'] != true)
-            IconButton(
-              tooltip: widget.other['banned'] == true ? 'رفع الحظر' : 'حظر',
-              icon: Icon(widget.other['banned'] == true ? Icons.lock_open : Icons.block),
-              onPressed: toggleBan,
-            ),
-        ]),
+              IconButton(tooltip: 'إضافة أعضاء', icon: const Icon(Icons.person_add), onPressed: addMembers),
+            if (!isGroup && widget.admin && widget.other['is_developer'] != true)
+              IconButton(
+                tooltip: widget.other['banned'] == true ? 'رفع الحظر' : 'حظر',
+                icon: Icon(widget.other['banned'] == true ? Icons.lock_open : Icons.block),
+                onPressed: toggleBan,
+              ),
+          ]),
         body: SafeArea(
           child: Column(children: [
             Expanded(
@@ -734,11 +789,11 @@ class _ChatState extends State<Chat> {
               child: Row(children: [
                 PopupMenuButton<String>(
                   icon: Icon(secret ? Icons.visibility_off : Icons.add_circle, color: mint, size: 30),
-                                   onSelected: (v) => v == 'letter'
+                  onSelected: (v) => v == 'letter'
                       ? writeLetter(context, widget.other['id'])
                       : v == 'image' ? sendImage() : setState(() => secret = !secret),
                   itemBuilder: (_) => [
-                                        if (!isGroup) const PopupMenuItem(value: 'letter', child: Text('⏳ رسالة مؤجلة')),
+                    if (!isGroup) const PopupMenuItem(value: 'letter', child: Text('⏳ رسالة مؤجلة')),
                     const PopupMenuItem(value: 'image', child: Text('🖼️ إرسال صورة')),
                     PopupMenuItem(value: 'secret', child: Text(secret ? '🕶 إيقاف الحبر السري' : '🕶 الحبر السري')),
                   ],
@@ -868,6 +923,7 @@ class _ViewProfileState extends State<ViewProfile> {
   int followers = 0;
   List<String> fans = [], subs = [];
   List<Map<String, dynamic>> posts = [];
+  List<Map<String, dynamic>> myReels = [];
 
   @override
   void initState() {
@@ -890,9 +946,15 @@ class _ViewProfileState extends State<ViewProfile> {
     final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
     final f = await db.from('follows').select().or('follower.eq.${widget.id},followed.eq.${widget.id}');
     final mineposts = await db.from('posts').select().eq('author', widget.id).order('created_at');
+    final minereels = await db
+        .from('reels')
+        .select('id,url,title,views_count,status')
+        .eq('author', widget.id)
+        .order('created_at');
     if (!mounted) return;
     setState(() {
       posts = mineposts;
+      myReels = minereels;
       fans = [for (final x in f) if (x['followed'] == widget.id) x['follower']];
       subs = [for (final x in f) if (x['follower'] == widget.id) x['followed']];
       p = v;
@@ -1020,25 +1082,52 @@ class _ViewProfileState extends State<ViewProfile> {
                                 child: const Text('مراسلة')),
                         ]),
                 ),
-                GridView.count(
-                  crossAxisCount: 3,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 2,
-                  crossAxisSpacing: 2,
-                  children: [
-                    for (final x in posts)
-                      InkWell(
-                        onTap: () async {
-                          await Navigator.push(
-                              context, MaterialPageRoute(builder: (_) => PostPage(x['id'], admin)));
-                          load();
-                        },
-                        child: x['image'] != null
-                            ? Image.network(x['image'], fit: BoxFit.cover)
-                            : Container(color: panel, padding: const EdgeInsets.all(8), child: Text(x['body'])),
-                      ),
-                  ],
+                DefaultTabController(
+                  length: 2,
+                  child: Column(children: [
+                    const TabBar(tabs: [Tab(icon: Icon(Icons.grid_on)), Tab(icon: Icon(Icons.movie))]),
+                    SizedBox(
+                      height: 300,
+                      child: TabBarView(children: [
+                        GridView.count(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 2,
+                          crossAxisSpacing: 2,
+                          children: [
+                            for (final x in posts)
+                              InkWell(
+                                onTap: () async {
+                                  await Navigator.push(
+                                      context, MaterialPageRoute(builder: (_) => PostPage(x['id'], admin)));
+                                  load();
+                                },
+                                child: x['image'] != null
+                                    ? Image.network(x['image'], fit: BoxFit.cover)
+                                    : Container(color: panel, padding: const EdgeInsets.all(8), child: Text(x['body'])),
+                              ),
+                          ],
+                        ),
+                        GridView.count(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 2,
+                          crossAxisSpacing: 2,
+                          children: [
+                            for (final x in myReels)
+                              InkWell(
+                                onTap: () => go(context, Watch(open: x['url'])),
+                                child: Container(
+                                  color: panel,
+                                  alignment: Alignment.bottomRight,
+                                  padding: const EdgeInsets.all(4),
+                                  child: Text('👁 ${x['views_count'] ?? 0}',
+                                      style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ]),
+                    ),
+                  ]),
                 ),
               ]),
       );
@@ -1145,7 +1234,7 @@ class _SettingsState extends State<Settings> {
           if (p?['is_developer'] == true)
             item(Icons.gavel, 'الطعون',
                 () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Pleas()))),
-                    item(Icons.lock_clock, 'الرسائل المؤجلة',
+          item(Icons.lock_clock, 'الرسائل المؤجلة',
               () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Letters()))),
           head('الجلسة'),
           item(Icons.logout, 'تسجيل الخروج', () {
