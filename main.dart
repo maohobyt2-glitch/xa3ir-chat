@@ -950,13 +950,15 @@ class _ViewProfileState extends State<ViewProfile> {
     final mineposts = await db.from('posts').select('*, likes(user_id)').eq('author', widget.id).order('created_at');
     final minereels = await db
         .from('reels')
-        .select('id,url,title,views_count,status')
+        .select('id,url,title,views_count,status,reel_likes(user_id)')
         .eq('author', widget.id)
         .order('created_at');
     if (!mounted) return;
     setState(() {
       posts = mineposts;
-      postsLikes = mineposts.fold<int>(0, (sum, p) => sum + (p['likes'] as List).length);
+      // مجموع إعجابات التغريدات والريلز معاً
+      postsLikes = mineposts.fold<int>(0, (sum, p) => sum + (p['likes'] as List).length) +
+          minereels.fold<int>(0, (sum, r) => sum + (r['reel_likes'] as List).length);
       myReels = minereels;
       fans = [for (final x in f) if (x['followed'] == widget.id) x['follower']];
       subs = [for (final x in f) if (x['follower'] == widget.id) x['followed']];
@@ -1119,11 +1121,7 @@ class _ViewProfileState extends State<ViewProfile> {
                               InkWell(
                                 onTap: () => go(context, Watch(open: x['url'])),
                                 child: Stack(fit: StackFit.expand, children: [
-                                  Image.network(
-                                    (x['url'] as String).replaceFirst('/upload/', '/upload/so_1/').replaceAll('.mp4', '.jpg'),
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Container(color: panel, child: const Icon(Icons.movie, color: Colors.white38)),
-                                  ),
+                                  Thumb(x['url']),
                                   Positioned(
                                     right: 4,
                                     bottom: 4,
@@ -2188,4 +2186,51 @@ class _AppealsState extends State<Appeals> {
           },
         ),
       );
+}
+
+// صورة مصغرة للمقطع: من Cloudinary، وإن تعذرت تُعرض أول لقطة من الفيديو
+class Thumb extends StatelessWidget {
+  final String url;
+  const Thumb(this.url, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Image.network(
+        url.replaceFirst('/video/upload/', '/video/upload/so_0,w_300/').replaceFirst(RegExp(r'\.mp4$'), '.jpg'),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => FirstFrame(url),
+      );
+}
+
+class FirstFrame extends StatefulWidget {
+  final String url;
+  const FirstFrame(this.url, {super.key});
+  @override
+  State<FirstFrame> createState() => _FirstFrameState();
+}
+
+class _FirstFrameState extends State<FirstFrame> {
+  late final VideoPlayerController video = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+
+  @override
+  void initState() {
+    super.initState();
+    video.initialize().then((_) {
+      if (mounted) setState(() {});
+    }, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    video.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => !video.value.isInitialized
+      ? Container(color: panel, child: const Icon(Icons.movie, color: Colors.white38))
+      : FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox(width: video.value.size.width, height: video.value.size.height, child: VideoPlayer(video)),
+        );
 }
