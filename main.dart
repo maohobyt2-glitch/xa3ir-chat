@@ -567,6 +567,45 @@ class _ChatState extends State<Chat> {
   final rec = AudioRecorder();
   bool recording = false, secret = false;
   int? revealed;
+  static const quickEmojis = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  Map<int, List>> reactionsByMsg = {};
+  RealtimeChannel? reactionsChannel;
+
+  Future<void> loadReactions() async {
+    try {
+      final rows = await db.from('message_reactions').select('message_id,user_id,emoji');
+      final grouped = <int, List>>{};
+      for (final r in rows) {
+        final mid = (r['message_id'] as num).toInt();
+        grouped.putIfAbsent(mid, () => []).add(Map<String, dynamic>.from(r));
+      }
+      if (mounted) setState(() => reactionsByMsg = grouped);
+    } catch (_) {}
+  }
+
+  Future<void> toggleReaction(int messageId, String emoji) async {
+    final list = reactionsByMsg[messageId] ?? [];
+    final exists = list.any((r) => r['user_id'] == me && r['emoji'] == emoji);
+    try {
+      if (exists) {
+        await db
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', messageId)
+            .eq('user_id', me)
+            .eq('emoji', emoji);
+      } else {
+        await db.from('message_reactions').insert({
+          'message_id': messageId,
+          'user_id': me,
+          'emoji': emoji,
+        });
+      }
+      await loadReactions();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
 
   @override
   void dispose() {
