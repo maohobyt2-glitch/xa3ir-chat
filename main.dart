@@ -1,3 +1,4 @@
+import 'push.dart';
 import 'dart:math' as math;
 import 'call.dart';
 import 'extra.dart';
@@ -1318,6 +1319,7 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     prefs.value = {...?db.auth.currentUser?.userMetadata};
+    initPush();
     db.rpc('lift_ban').then((_) {}, onError: (_) {});
     listenCalls(context);
   }
