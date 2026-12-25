@@ -13,7 +13,7 @@ jobs:
       - run: flutter create --project-name xa3ir_chat --platforms=android .
       - run: |
           P=""
-          for n in INTERNET RECORD_AUDIO CAMERA MODIFY_AUDIO_SETTINGS ACCESS_NETWORK_STATE BLUETOOTH_CONNECT; do
+          for n in INTERNET RECORD_AUDIO CAMERA MODIFY_AUDIO_SETTINGS ACCESS_NETWORK_STATE BLUETOOTH_CONNECT REQUEST_IGNORE_BATTERY_OPTIMIZATIONS; do
             P="$P<uses-permission android:name=\"android.permission.$n\"/>"
           done
           sed -i "s|<application|$P<application|" android/app/src/main/AndroidManifest.xml
