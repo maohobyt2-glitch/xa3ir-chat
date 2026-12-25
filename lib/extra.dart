@@ -174,6 +174,7 @@ class _WatchState extends State<Watch> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [Avatar(r['profiles']), const SizedBox(width: 8), Flexible(child: nameOf(r['profiles']))]),
                   if (r['title'] != '') Text(r['title'], maxLines: 2),
+                                    Text('👁 ${r['views_count'] ?? 0}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   if (r['status'] != 'ok') Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض'),
                 ]),
               ),
