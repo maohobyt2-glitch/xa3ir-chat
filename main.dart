@@ -118,16 +118,17 @@ class Login extends StatefulWidget {
 
 class _LoginState extends State<Login> {
   final user = TextEditingController(), pass = TextEditingController();
-  bool signUp = false, hide = true;
+  bool signUp = false, hide = true, busy = false;
 
   Future<void> submit() async {
     final u = user.text.trim().toLowerCase();
     final isEmail = u.contains('@');
     if (!isEmail && !RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u)) {
-      toast(context, 'اكتب بريداً، أو يوزر من 3 إلى 20 حرفاً لاتينياً أو رقماً أو _');
-      return;
+      return toast(context, 'اكتب بريداً، أو يوزر من 3 إلى 20 حرفاً لاتينياً أو رقماً أو _');
     }
+    if (pass.text.length < 6) return toast(context, 'كلمة المرور 6 أحرف على الأقل');
     final email = isEmail ? u : '$u$userDomain';
+    setState(() => busy = true);
     try {
       if (signUp) {
         await db.auth.signUp(email: email, password: pass.text, data: {'name': u.split('@').first});
@@ -135,69 +136,187 @@ class _LoginState extends State<Login> {
         await db.auth.signInWithPassword(email: email, password: pass.text);
       }
     } on AuthException catch (e) {
-      if (!mounted) return;
-      toast(
-          context,
-          e.message.contains('Invalid login')
-              ? 'اسم المستخدم أو كلمة المرور غير صحيحة'
-              : e.message.contains('already registered') || e.message.contains('Database error')
-                  ? 'اسم المستخدم محجوز'
-                  : e.message);
+      if (mounted) {
+        toast(
+            context,
+            e.message.contains('Invalid login')
+                ? 'اسم المستخدم أو كلمة المرور غير صحيحة'
+                : e.message.contains('already registered') || e.message.contains('Database error')
+                    ? 'اسم المستخدم محجوز'
+                    : e.message);
+      }
     }
+    if (mounted) setState(() => busy = false);
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         body: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
+              constraints: const BoxConstraints(maxWidth: 400),
               child: Column(children: [
                 Container(
-                  width: 96,
-                  height: 96,
-                  decoration: BoxDecoration(gradient: brand, borderRadius: BorderRadius.circular(30)),
-                  child: const Icon(Icons.forum_rounded, size: 52, color: Colors.white),
+                  width: 84,
+                  height: 84,
+                  decoration: BoxDecoration(gradient: brand, borderRadius: BorderRadius.circular(26)),
+                  child: const Icon(Icons.bolt_rounded, size: 48, color: Colors.white),
                 ),
-                const SizedBox(height: 12),
-                Text('xa3ir chat', style: Theme.of(context).textTheme.headlineLarge),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: user,
-                  textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(labelText: 'اليوزر أو البريد', prefixIcon: Icon(Icons.alternate_email)),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: pass,
-                  obscureText: hide,
-                  textDirection: TextDirection.ltr,
-                  onSubmitted: (_) => submit(),
-                  decoration: InputDecoration(
-                    labelText: 'كلمة المرور',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(
-                      tooltip: 'إظهار كلمة المرور',
-                      icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
-                      onPressed: () => setState(() => hide = !hide),
+                const SizedBox(height: 8),
+                Text('xa3ir CHAT', textDirection: TextDirection.ltr, style: GoogleFonts.pacifico(fontSize: 30)),
+                const SizedBox(height: 20),
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                      color: panel.withOpacity(0.55),
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(color: violet.withOpacity(0.35))),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: false, label: Text('دخول')),
+                        ButtonSegment(value: true, label: Text('حساب جديد')),
+                      ],
+                      selected: {signUp},
+                      onSelectionChanged: (v) => setState(() => signUp = v.first),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(onPressed: submit, child: Text(signUp ? 'إنشاء حساب' : 'دخول')),
-                ),
-                const GoogleButton(),
-                TextButton(
-                  onPressed: () => setState(() => signUp = !signUp),
-                  child: Text(signUp ? 'لدي حساب' : 'حساب جديد'),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: user,
+                      textDirection: TextDirection.ltr,
+                      textInputAction: TextInputAction.next,
+                      decoration: InputDecoration(
+                        labelText: 'اليوزر أو البريد',
+                        helperText: signUp ? 'سجّل ببريدك لتستطيع استعادة كلمة المرور' : null,
+                        prefixIcon: const Icon(Icons.alternate_email),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: pass,
+                      obscureText: hide,
+                      textDirection: TextDirection.ltr,
+                      onSubmitted: (_) => submit(),
+                      decoration: InputDecoration(
+                        labelText: 'كلمة المرور',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: IconButton(
+                          tooltip: 'إظهار كلمة المرور',
+                          icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
+                          onPressed: () => setState(() => hide = !hide),
+                        ),
+                      ),
+                    ),
+                    if (!signUp)
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: TextButton(
+                          onPressed: () => Navigator.push(
+                              context, MaterialPageRoute(builder: (_) => ResetPassword(user.text.trim()))),
+                          child: const Text('نسيت كلمة المرور؟'),
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: busy ? null : submit,
+                      child: Text(busy ? 'لحظة...' : signUp ? 'إنشاء الحساب' : 'دخول'),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Row(children: [
+                        Expanded(child: Divider()),
+                        Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('أو')),
+                        Expanded(child: Divider()),
+                      ]),
+                    ),
+                    const GoogleButton(),
+                  ]),
                 ),
               ]),
             ),
           ),
         ),
+      );
+}
+
+class ResetPassword extends StatefulWidget {
+  final String start;
+  const ResetPassword(this.start, {super.key});
+  @override
+  State<ResetPassword> createState() => _ResetPasswordState();
+}
+
+class _ResetPasswordState extends State<ResetPassword> {
+  late final email = TextEditingController(text: widget.start.contains('@') ? widget.start : '');
+  final code = TextEditingController(), pass = TextEditingController();
+  bool sent = false, verified = false, busy = false;
+
+  Future<void> run(Future<void> Function() action) async {
+    setState(() => busy = true);
+    try {
+      await action();
+    } on AuthException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> send() => run(() async {
+        final e = email.text.trim().toLowerCase();
+        if (!e.contains('@')) throw 'اكتب البريد الذي سجّلت به';
+        await db.auth.resetPasswordForEmail(e);
+        if (mounted) setState(() => sent = true);
+      });
+
+  Future<void> change() => run(() async {
+        if (pass.text.length < 6) throw 'كلمة المرور 6 أحرف على الأقل';
+        if (!verified) {
+          await db.auth.verifyOTP(
+              type: OtpType.recovery, email: email.text.trim().toLowerCase(), token: code.text.trim());
+          verified = true;
+        }
+        await db.auth.updateUser(UserAttributes(password: pass.text));
+        if (!mounted) return;
+        toast(context, 'تم تغيير كلمة المرور');
+        Navigator.pop(context);
+      });
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('استعادة كلمة المرور')),
+        body: ListView(padding: const EdgeInsets.all(24), children: [
+          Text(sent
+              ? 'إن كان البريد مسجلاً فسيصلك رمز. تفقد أيضاً مجلد الرسائل غير المرغوبة.'
+              : 'اكتب بريدك لنرسل إليك رمزاً. حسابات اليوزر دون بريد يراسل أصحابها المطور.'),
+          const SizedBox(height: 16),
+          TextField(
+              controller: email,
+              enabled: !sent,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+          if (sent) ...[
+            const SizedBox(height: 12),
+            TextField(
+                controller: code,
+                keyboardType: TextInputType.number,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(labelText: 'الرمز')),
+            const SizedBox(height: 12),
+            TextField(
+                controller: pass,
+                obscureText: true,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة')),
+          ],
+          const SizedBox(height: 20),
+          FilledButton(
+              onPressed: busy ? null : sent ? change : send,
+              child: Text(sent ? 'تغيير كلمة المرور' : 'إرسال الرمز')),
+          if (sent) TextButton(onPressed: busy ? null : send, child: const Text('إعادة إرسال الرمز')),
+        ]),
       );
 }
 
