@@ -924,6 +924,7 @@ class _ViewProfileState extends State<ViewProfile> {
   List<String> fans = [], subs = [];
   List<Map<String, dynamic>> posts = [];
   List<Map<String, dynamic>> myReels = [];
+  int postsLikes = 0;
 
   @override
   void initState() {
@@ -945,7 +946,7 @@ class _ViewProfileState extends State<ViewProfile> {
     final v = await db.from('profiles').select().eq('id', widget.id).single();
     final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
     final f = await db.from('follows').select().or('follower.eq.${widget.id},followed.eq.${widget.id}');
-    final mineposts = await db.from('posts').select().eq('author', widget.id).order('created_at');
+    final mineposts = await db.from('posts').select('*, likes(user_id)').eq('author', widget.id).order('created_at');
     final minereels = await db
         .from('reels')
         .select('id,url,title,views_count,status')
@@ -954,6 +955,7 @@ class _ViewProfileState extends State<ViewProfile> {
     if (!mounted) return;
     setState(() {
       posts = mineposts;
+      postsLikes = mineposts.fold<int>(0, (sum, p) => sum + (p['likes'] as List).length);
       myReels = minereels;
       fans = [for (final x in f) if (x['followed'] == widget.id) x['follower']];
       subs = [for (final x in f) if (x['follower'] == widget.id) x['followed']];
@@ -1056,7 +1058,7 @@ class _ViewProfileState extends State<ViewProfile> {
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                    stat('المنشورات', posts.length, null),
+                    stat('الإعجابات', postsLikes, null),
                     stat('المتابعون', followers, fans),
                     stat('يتابعهم', subs.length, subs),
                   ]),
@@ -1115,13 +1117,19 @@ class _ViewProfileState extends State<ViewProfile> {
                             for (final x in myReels)
                               InkWell(
                                 onTap: () => go(context, Watch(open: x['url'])),
-                                child: Container(
-                                  color: panel,
-                                  alignment: Alignment.bottomRight,
-                                  padding: const EdgeInsets.all(4),
-                                  child: Text('👁 ${x['views_count'] ?? 0}',
-                                      style: const TextStyle(color: Colors.white70, fontSize: 11)),
-                                ),
+                                child: Stack(fit: StackFit.expand, children: [
+                                  Image.network(
+                                    (x['url'] as String).replaceFirst('/upload/', '/upload/so_1/').replaceAll('.mp4', '.jpg'),
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Container(color: panel, child: const Icon(Icons.movie, color: Colors.white38)),
+                                  ),
+                                  Positioned(
+                                    right: 4,
+                                    bottom: 4,
+                                    child: Text('👁 ${x['views_count'] ?? 0}',
+                                        style: const TextStyle(color: Colors.white, fontSize: 11, shadows: [Shadow(blurRadius: 4)])),
+                                  ),
+                                ]),
                               ),
                           ],
                         ),
