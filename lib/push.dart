@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'main.dart';
 
@@ -25,7 +26,11 @@ Future<void> initPush() async {
         if (s.event == AuthChangeEvent.signedOut) FirebaseMessaging.instance.deleteToken();
       });
     }
-    await FirebaseMessaging.instance.requestPermission();
+    // تظهر نوافذ الإذن واحدة بعد الأخرى، ولا تتكرر بعد الموافقة
+    await [Permission.notification, Permission.microphone, Permission.bluetoothConnect].request();
+    if (!await Permission.ignoreBatteryOptimizations.isGranted) {
+      await Permission.ignoreBatteryOptimizations.request();
+    }
     final token = await FirebaseMessaging.instance.getToken();
     if (token != null) await _save(token);
   } catch (_) {}
