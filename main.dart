@@ -189,6 +189,7 @@ class _LoginState extends State<Login> {
                   width: double.infinity,
                   child: FilledButton(onPressed: submit, child: Text(signUp ? 'إنشاء حساب' : 'دخول')),
                 ),
+                const GoogleButton(),
                 TextButton(
                   onPressed: () => setState(() => signUp = !signUp),
                   child: Text(signUp ? 'لدي حساب' : 'حساب جديد'),
@@ -925,7 +926,8 @@ class _ViewProfileState extends State<ViewProfile> {
   List<String> fans = [], subs = [];
   List<Map<String, dynamic>> posts = [];
   List<Map<String, dynamic>> myReels = [];
-  int postsLikes = 0;
+  int postsLikes = 0, followingCount = 0;
+  bool canSee = false;
 
   @override
   void initState() {
@@ -953,6 +955,7 @@ class _ViewProfileState extends State<ViewProfile> {
         .select('id,url,title,views_count,status,reel_likes(user_id)')
         .eq('author', widget.id)
         .order('created_at');
+    final counts = (await db.rpc('follow_counts', params: {'u': widget.id}) as List).first;
     if (!mounted) return;
     setState(() {
       posts = mineposts;
@@ -964,9 +967,11 @@ class _ViewProfileState extends State<ViewProfile> {
       subs = [for (final x in f) if (x['follower'] == widget.id) x['followed']];
       p = v;
       admin = mine['is_developer'] == true;
-      followers = f.where((x) => x['followed'] == widget.id).length;
       following = f.any((x) => x['follower'] == me && x['followed'] == widget.id);
       followsMe = f.any((x) => x['follower'] == widget.id && x['followed'] == me);
+      followers = counts['followers'];
+      followingCount = counts['following'];
+      canSee = widget.id == me || v['is_private'] != true || admin || following && followsMe;
     });
   }
 
@@ -1062,8 +1067,8 @@ class _ViewProfileState extends State<ViewProfile> {
                   padding: const EdgeInsets.only(top: 12),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                     stat('الإعجابات', postsLikes, null),
-                    stat('المتابعون', followers, fans),
-                    stat('يتابعهم', subs.length, subs),
+                    stat('المتابعون', followers, canSee ? fans : null),
+                    stat('يتابعهم', followingCount, canSee ? subs : null),
                   ]),
                 ),
                 Padding(
@@ -1197,6 +1202,14 @@ class _SettingsState extends State<Settings> {
             final v = await ask(context, 'كلمة مرور جديدة', '', secret: true);
             if (v != null && v.isNotEmpty) run(() => db.auth.updateUser(UserAttributes(password: v)), 'تم التغيير');
           }),
+          SwitchListTile(
+              secondary: const Icon(Icons.lock),
+              title: const Text('حساب خاص'),
+              subtitle: const Text('لا يرى متابعيك ومن تتابعهم إلا أصدقاؤك'),
+              value: p?['is_private'] == true,
+              onChanged: p == null
+                  ? null
+                  : (v) => run(() => db.from('profiles').update({'is_private': v}).eq('id', me), 'تم')),
           head('المظهر'),
           ListTile(
             leading: const Icon(Icons.text_fields),
@@ -1311,7 +1324,7 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int tab = 0, version = 0;
+  int tab = 3, version = 0;
 
   @override
   void initState() {
@@ -1326,7 +1339,7 @@ class _ShellState extends State<Shell> {
   Widget build(BuildContext context) => Scaffold(
         body: KeyedSubtree(
           key: ValueKey('$tab-$version'),
-          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Posts(), ViewProfile(me), const Watch()][tab],
+          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Feed(), ViewProfile(me), const Watch()][tab],
         ),
         bottomNavigationBar: NavigationBar(
           backgroundColor: night,
@@ -1344,7 +1357,7 @@ class _ShellState extends State<Shell> {
             NavigationDestination(icon: Icon(Icons.chat_bubble_rounded), label: 'الرسائل'),
             NavigationDestination(icon: Icon(Icons.search), label: 'البحث'),
             NavigationDestination(icon: Icon(Icons.add_box, color: mint, size: 36), label: 'نشر'),
-            NavigationDestination(icon: Icon(Icons.dynamic_feed), label: 'التغريدات'),
+            NavigationDestination(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
             NavigationDestination(icon: Icon(Icons.account_circle), label: 'ملفي'),
             NavigationDestination(icon: Icon(Icons.movie_rounded), label: 'ريلز'),
           ],
@@ -2233,4 +2246,131 @@ class _FirstFrameState extends State<FirstFrame> {
           clipBehavior: Clip.hardEdge,
           child: SizedBox(width: video.value.size.width, height: video.value.size.height, child: VideoPlayer(video)),
         );
+}
+
+class Feed extends StatelessWidget {
+  const Feed({super.key});
+  @override
+  Widget build(BuildContext context) => const DefaultTabController(
+        length: 2,
+        child: SafeArea(
+          child: Column(children: [
+            Padding(padding: EdgeInsets.all(8), child: Logo()),
+            TabBar(tabs: [Tab(text: 'من تتابعهم'), Tab(text: 'الكل')]),
+            Expanded(child: TabBarView(children: [Timeline(), Posts()])),
+          ]),
+        ),
+      );
+}
+
+class Timeline extends StatefulWidget {
+  const Timeline({super.key});
+  @override
+  State<Timeline> createState() => _TimelineState();
+}
+
+class _TimelineState extends State<Timeline> {
+  List<Map<String, dynamic>> posts = [], reels = [];
+  bool admin = false, loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
+      final f = await db.from('follows').select('followed').eq('follower', me);
+      final ids = <String>[me, for (final x in f) x['followed']];
+      final p = await db.from('posts').select(postFields).inFilter('author', ids).order('created_at').limit(50);
+      final r = await db
+          .from('reels')
+          .select('id,url')
+          .inFilter('author', ids)
+          .eq('status', 'ok')
+          .order('created_at')
+          .limit(10);
+      if (mounted) {
+        setState(() {
+          admin = mine['is_developer'] == true;
+          posts = p;
+          reels = r;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) return const Center(child: CircularProgressIndicator());
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
+        if (reels.isNotEmpty)
+          SizedBox(
+            height: 180,
+            child: ListView(scrollDirection: Axis.horizontal, children: [
+              for (final r in reels)
+                Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: InkWell(
+                    onTap: () => go(context, Watch(open: r['url'])),
+                    child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: SizedBox(width: 110, child: Thumb(r['url']))),
+                  ),
+                ),
+            ]),
+          ),
+        if (posts.isEmpty && reels.isEmpty)
+          const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('تابع أشخاصاً لتظهر منشوراتهم هنا'))),
+        for (final x in posts) PostCard(x, admin, key: ValueKey(x['id']), changed: load),
+      ]),
+    );
+  }
+}
+
+class GoogleButton extends StatelessWidget {
+  const GoogleButton({super.key});
+
+  Future<void> signIn(BuildContext context) async {
+    HttpServer? server;
+    try {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 3000);
+      await db.auth.signInWithOAuth(OAuthProvider.google,
+          redirectTo: 'http://localhost:3000', authScreenLaunchMode: LaunchMode.externalApplication);
+      await for (final r in server.timeout(const Duration(minutes: 3))) {
+        final code = r.uri.queryParameters['code'];
+        final error = r.uri.queryParameters['error_description'];
+        r.response
+          ..headers.contentType = ContentType.html
+          ..write('<meta charset="utf-8"><h2 dir="rtl">ارجع الآن إلى xa3ir CHAT</h2>');
+        await r.response.close();
+        if (error != null) throw error;
+        if (code != null) {
+          await db.auth.exchangeCodeForSession(code);
+          break;
+        }
+      }
+    } catch (e) {
+      if (context.mounted) toast(context, 'تعذر الدخول بـ Google: $e');
+    } finally {
+      await server?.close(force: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.g_mobiledata, size: 32),
+          label: const Text('المتابعة بحساب Google'),
+          onPressed: () => signIn(context),
+        ),
+      );
 }
