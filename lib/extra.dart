@@ -142,7 +142,9 @@ class _WatchState extends State<Watch> {
     final list = reels;
     final r = list == null || list.isEmpty ? null : list[index];
     final liked = r != null && (r['reel_likes'] as List).any((l) => l['user_id'] == me);
-    return CallbackShortcuts(
+    return Theme(
+     data: theme(Brightness.dark),
+     child: CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
@@ -172,7 +174,14 @@ class _WatchState extends State<Watch> {
                 right: 70,
                 bottom: 64,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [Avatar(r['profiles']), const SizedBox(width: 8), Flexible(child: nameOf(r['profiles']))]),
+                  InkWell(
+                    onTap: () => go(context, ViewProfile(r['author'])),
+                    child: Row(children: [
+                      Avatar(r['profiles']),
+                      const SizedBox(width: 8),
+                      Flexible(child: nameOf(r['profiles'])),
+                    ]),
+                  ),
                   if (r['title'] != '') Text(r['title'], maxLines: 2),
                                     Text('👁 ${r['views_count'] ?? 0}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   if (r['status'] != 'ok') Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض'),
@@ -216,7 +225,7 @@ class _WatchState extends State<Watch> {
           ]),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -245,6 +254,13 @@ class _PlayerState extends State<Player> {
   void dispose() {
     video.dispose();
     super.dispose();
+  }
+
+  // يوقف المقطع عند فتح صفحة فوقه
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) video.pause();
   }
 
   void toggle() => video.value.isPlaying ? video.pause() : video.play();
