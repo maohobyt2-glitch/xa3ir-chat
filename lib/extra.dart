@@ -233,6 +233,7 @@ class _WatchState extends State<Watch> {
                     act(Icons.delete, '', () => run(() => db.from('reels').delete().eq('id', r['id']))),
                 ],
                 if (widget.open == null) ...[
+                  act(Icons.search, '', () => go(context, const ReelSearch())),
                   act(Icons.history, '', () => go(context, const History())),
                   busy ? const CircularProgressIndicator() : act(Icons.video_call, '', () => upload(), mint),
                 ],
@@ -506,5 +507,168 @@ class _PleasState extends State<Pleas> {
                     ),
                 ]),
         ),
+      );
+}
+
+class ReelSearch extends StatefulWidget {
+  const ReelSearch({super.key});
+  @override
+  State<ReelSearch> createState() => _ReelSearchState();
+}
+
+class _ReelSearchState extends State<ReelSearch> {
+  String q = '';
+  late final all = db
+      .from('reels')
+      .select('url, title, profiles!reels_author_fkey(name, username)')
+      .eq('status', 'ok')
+      .order('created_at')
+      .limit(200);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+            title: TextField(
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'ابحث بالعنوان أو صاحب المقطع'),
+          onChanged: (v) => setState(() => q = v.trim().toLowerCase()),
+        )),
+        body: FutureBuilder(
+          future: all,
+          builder: (_, s) {
+            if (!s.hasData) {
+              return Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator());
+            }
+            final found = s.data!
+                .where((r) => '${r['title']} ${r['profiles']['name']} ${r['profiles']['username']}'
+                    .toLowerCase()
+                    .contains(q))
+                .toList();
+            if (found.isEmpty) return const Center(child: Text('لا توجد نتائج'));
+            return GridView.count(crossAxisCount: 3, childAspectRatio: 0.6, mainAxisSpacing: 2, crossAxisSpacing: 2, children: [
+              for (final r in found)
+                InkWell(
+                  onTap: () => go(context, Watch(open: r['url'])),
+                  child: Stack(fit: StackFit.expand, children: [
+                    Thumb(r['url']),
+                    Positioned(
+                      bottom: 4,
+                      left: 4,
+                      right: 4,
+                      child: Text(r['title'] == '' ? '@${r['profiles']['username']}' : r['title'],
+                          maxLines: 2,
+                          style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 6)])),
+                    ),
+                  ]),
+                ),
+            ]);
+          },
+        ),
+      );
+}
+
+// شراء التوثيق: المستخدم يحوّل المبلغ ويرسل رقم العملية، والمالك يتأكد ويوافق
+class BuyBadge extends StatefulWidget {
+  const BuyBadge({super.key});
+  @override
+  State<BuyBadge> createState() => _BuyBadgeState();
+}
+
+class _BuyBadgeState extends State<BuyBadge> {
+  Map<String, dynamic>? info;
+  List<Map<String, dynamic>> orders = [];
+  bool owner = false;
+  String kind = 'blue';
+  final ref = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final mine = await db.from('profiles').select('is_owner').eq('id', me).single();
+      final i = await db.from('payment_info').select().single();
+      final o = await db.from('badge_orders').select('*, profiles(name, username)').order('created_at').limit(50);
+      if (mounted) {
+        setState(() {
+          owner = mine['is_owner'] == true;
+          info = i;
+          orders = o;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> edit(String key, String title) async {
+    final v = await ask(context, title, '${info![key]}');
+    if (v == null || v.isEmpty) return;
+    await run(() => db.from('payment_info').update({key: key == 'wallet' ? v : int.parse(v)}).eq('id', 1));
+  }
+
+  String state(String s) => s == 'ok' ? 'تم التفعيل ✅' : s == 'no' ? 'مرفوض' : 'قيد التحقق';
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('شراء التوثيق')),
+        body: info == null
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(padding: const EdgeInsets.all(16), children: [
+                SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(value: 'blue', label: Text('أزرق ${info!['blue_price']} دج')),
+                    ButtonSegment(value: 'pink', label: Text('وردي ${info!['pink_price']} دج')),
+                  ],
+                  selected: {kind},
+                  onSelectionChanged: (v) => setState(() => kind = v.first),
+                ),
+                const SizedBox(height: 16),
+                const Text('1. حوّل المبلغ إلى:'),
+                Row(children: [
+                  Expanded(child: SelectableText(info!['wallet'], textDirection: TextDirection.ltr)),
+                  IconButton(
+                      icon: const Icon(Icons.copy),
+                      onPressed: () => Clipboard.setData(ClipboardData(text: info!['wallet']))),
+                ]),
+                const Text('2. اكتب رقم العملية من الوصل:'),
+                TextField(controller: ref, maxLength: 60),
+                FilledButton(
+                  onPressed: () => run(() async {
+                    await db.from('badge_orders').insert({'kind': kind, 'ref': ref.text.trim()});
+                    ref.clear();
+                  }),
+                  child: const Text('إرسال الطلب'),
+                ),
+                const Text('يُفعَّل التوثيق لمدة 30 يوماً بعد التأكد من وصول المبلغ.'),
+                if (owner) ...[
+                  const Divider(),
+                  TextButton(onPressed: () => edit('wallet', 'رقم المحفظة'), child: const Text('تعديل المحفظة')),
+                  TextButton(onPressed: () => edit('blue_price', 'سعر الأزرق'), child: const Text('سعر الأزرق')),
+                  TextButton(onPressed: () => edit('pink_price', 'سعر الوردي'), child: const Text('سعر الوردي')),
+                ],
+                const Divider(),
+                for (final o in orders)
+                  ListTile(
+                    title: Text('@${o['profiles']['username']} · ${o['kind'] == 'pink' ? 'وردي' : 'أزرق'}'),
+                    subtitle: Text('${o['ref']}\n${state(o['status'])}'),
+                    trailing: owner && o['status'] == 'pending'
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                                icon: const Icon(Icons.check_circle, color: Colors.green),
+                                onPressed: () =>
+                                    run(() => db.rpc('review_order', params: {'order_id': o['id'], 'accept': true}))),
+                            IconButton(
+                                icon: const Icon(Icons.cancel, color: Colors.red),
+                                onPressed: () =>
+                                    run(() => db.rpc('review_order', params: {'order_id': o['id'], 'accept': false}))),
+                          ])
+                        : null,
+                  ),
+              ]),
       );
 }
