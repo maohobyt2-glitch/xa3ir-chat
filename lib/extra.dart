@@ -550,7 +550,7 @@ class _ReelSearchState extends State<ReelSearch> {
                 InkWell(
                   onTap: () => go(context, Watch(open: r['url'])),
                   child: Stack(fit: StackFit.expand, children: [
-                    Thumb(r['url']),
+                    ReelThumb(r['url']),
                     Positioned(
                       bottom: 4,
                       left: 4,
