@@ -38,7 +38,15 @@ class _WatchState extends State<Watch> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => wide.value++);
     load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => wide.value--);
+    pages.dispose();
+    super.dispose();
   }
 
   Future<void> load() async {
@@ -170,32 +178,42 @@ class _WatchState extends State<Watch> {
               ),
             if (r != null)
               Positioned(
-                left: 12,
-                right: 70,
-                bottom: 64,
+                left: 80,
+                right: 14,
+                bottom: 28,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   InkWell(
                     onTap: () => go(context, ViewProfile(r['author'])),
-                    child: Row(children: [
-                      Avatar(r['profiles']),
-                      const SizedBox(width: 8),
-                      Flexible(child: nameOf(r['profiles'])),
-                    ]),
+                    child: Text('@${r['profiles']['username'] ?? r['profiles']['name']}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 16, shadows: [Shadow(blurRadius: 8)])),
                   ),
-                  if (r['title'] != '') Text(r['title'], maxLines: 2),
-                                    Text('👁 ${r['views_count'] ?? 0}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  if (r['title'] != '')
+                    Text(r['title'], maxLines: 3, style: const TextStyle(shadows: [Shadow(blurRadius: 8)])),
+                  Text('👁 ${r['views_count'] ?? 0}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   if (r['status'] != 'ok') Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض'),
                 ]),
               ),
             Positioned(
-              left: null,
-              right: 4,
-              bottom: 64,
+              left: 10,
+              bottom: 28,
               child: Column(children: [
                 if (Platform.isWindows) ...[
                   act(Icons.keyboard_arrow_up, '', () => move(-1)),
                   act(Icons.keyboard_arrow_down, '', () => move(1)),
                 ],
+                if (r != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: InkWell(
+                      onTap: () => go(context, ViewProfile(r['author'])),
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                        child: Avatar(r['profiles']),
+                      ),
+                    ),
+                  ),
                 if (r != null) ...[
                   act(liked ? Icons.favorite : Icons.favorite_border, '${(r['reel_likes'] as List).length}',
                       () => run(() async => liked
@@ -269,30 +287,37 @@ class _PlayerState extends State<Player> {
   @override
   Widget build(BuildContext context) {
     if (!video.value.isInitialized) return const Center(child: CircularProgressIndicator());
-    return Stack(fit: StackFit.expand, children: [
-      GestureDetector(
-        onTap: toggle,
-        child: Center(child: AspectRatio(aspectRatio: video.value.aspectRatio, child: VideoPlayer(video))),
-      ),
-      Positioned(
-        left: 0,
-        right: 0,
-        bottom: 0,
-        child: Column(children: [
-          Row(mainAxisAlignment: MainAxisAlignment.center, textDirection: TextDirection.ltr, children: [
-            IconButton(icon: const Icon(Icons.replay_5, color: Colors.white70), onPressed: () => skip(-5)),
-            ValueListenableBuilder(
-              valueListenable: video,
-              builder: (_, v, __) => IconButton(
-                  icon: Icon(v.isPlaying ? Icons.pause : Icons.play_arrow, color: Colors.white70),
-                  onPressed: toggle),
+    return LayoutBuilder(builder: (context, box) {
+      final ratio = video.value.aspectRatio;
+      // على الشاشة الطولية يملأ المقطع الطولي الشاشة كلها
+      final fill = ratio < 1 && box.maxWidth / box.maxHeight < 0.8;
+      return Stack(fit: StackFit.expand, children: [
+        GestureDetector(
+          onTap: toggle,
+          child: ClipRect(
+            child: FittedBox(
+              fit: fill ? BoxFit.cover : BoxFit.contain,
+              child: SizedBox(width: ratio * 1000, height: 1000, child: VideoPlayer(video)),
             ),
-            IconButton(icon: const Icon(Icons.forward_5, color: Colors.white70), onPressed: () => skip(5)),
-          ]),
-          VideoProgressIndicator(video, allowScrubbing: true, padding: const EdgeInsets.symmetric(vertical: 8)),
-        ]),
-      ),
-    ]);
+          ),
+        ),
+        ValueListenableBuilder(
+          valueListenable: video,
+          builder: (_, v, __) => v.isPlaying
+              ? const SizedBox()
+              : const IgnorePointer(child: Center(child: Icon(Icons.play_arrow, size: 90, color: Colors.white54))),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: VideoProgressIndicator(video,
+              allowScrubbing: true,
+              padding: const EdgeInsets.only(top: 14),
+              colors: const VideoProgressColors(playedColor: Colors.white)),
+        ),
+      ]);
+    });
   }
 }
 
