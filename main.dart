@@ -6,6 +6,14 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
+import 'package:record/record.dart';import 'push.dart';
+import 'dart:math' as math;
+import 'call.dart';
+import 'extra.dart';
+import 'dart:io';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -30,6 +38,8 @@ const userDomain = '@users.xa3ir.app';
 
 const violet = Color(0xFF7C3AED), mint = Color(0xFFEC4899);
 const brand = LinearGradient(colors: [violet, mint], begin: Alignment.topRight, end: Alignment.bottomLeft);
+// أكبر من صفر أثناء مشاهدة الريلز، لتملأ نافذة الحاسوب
+final wide = ValueNotifier<int>(0);
 bool get isLight => prefs.value['light'] == true;
 Color get night => isLight ? const Color(0xFFF5F3FB) : const Color(0xFF07040F);
 Color get panel => isLight ? Colors.white : const Color(0xFF17112A);
@@ -58,9 +68,9 @@ ThemeData theme(Brightness b) {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
-  runApp(ValueListenableBuilder(
-    valueListenable: prefs,
-    builder: (_, __, ___) => MaterialApp(
+  runApp(ListenableBuilder(
+    listenable: Listenable.merge([prefs, wide]),
+    builder: (_, __) => MaterialApp(
     title: 'xa3ir chat',
     debugShowCheckedModeBanner: false,
     theme: theme(isLight ? Brightness.light : Brightness.dark),
@@ -68,7 +78,7 @@ Future<void> main() async {
       color: Theme.of(context).colorScheme.surfaceContainerLowest,
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
+          constraints: BoxConstraints(maxWidth: wide.value > 0 ? double.infinity : 720),
           child: Directionality(
             textDirection: TextDirection.rtl,
             child: ValueListenableBuilder(
@@ -1654,45 +1664,85 @@ class PostCard extends StatelessWidget {
     }
   }
 
+  Widget act(IconData icon, String label, VoidCallback tap, [Color? color]) => InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: tap,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 18, color: color ?? Colors.grey),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(color: color ?? Colors.grey, fontSize: 13)),
+          ]),
+        ),
+      );
+
+  String get age {
+    final d = DateTime.now().difference(DateTime.parse(x['created_at']));
+    if (d.inMinutes < 60) return '${d.inMinutes}د';
+    if (d.inHours < 24) return '${d.inHours}س';
+    return '${d.inDays}ي';
+  }
+
   @override
   Widget build(BuildContext context) {
     final liked = (x['likes'] as List).any((l) => l['user_id'] == me);
+    Future<void> open() async {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => PostPage(x['id'], admin)));
+      changed();
+    }
+
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(22)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Avatar(x['profiles']),
-          const SizedBox(width: 10),
-          Expanded(child: nameOf(x['profiles'])),
-          if (admin || x['author'] == me)
-            IconButton(
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () => run(context, () => db.from('posts').delete().eq('id', x['id']))),
-        ]),
-        if (x['body'] != '') Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(x['body'])),
-        if (x['image'] != null)
-          InkWell(
-              onTap: () => zoom(context, x['image']),
-              child: Image.network(x['image'], width: double.infinity, fit: BoxFit.fitWidth)),
-        Row(children: [
-          IconButton(
-              icon: Icon(liked ? Icons.favorite : Icons.favorite_border, color: liked ? Colors.red : null),
-              onPressed: () => run(
-                  context,
-                  () async => liked
-                      ? await db.from('likes').delete().eq('post_id', x['id']).eq('user_id', me)
-                      : await db.from('likes').insert({'post_id': x['id']}))),
-          Text('${(x['likes'] as List).length}'),
-          IconButton(
-              icon: const Icon(Icons.mode_comment_outlined),
-              onPressed: () async {
-                await Navigator.push(context, MaterialPageRoute(builder: (_) => PostPage(x['id'], admin)));
-                changed();
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor))),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ViewProfile(x['author']))),
+            child: Avatar(x['profiles'])),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Flexible(child: nameOf(x['profiles'])),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text('@${x['profiles']['username'] ?? ''} · $age',
+                    overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.grey, fontSize: 13)),
+              ),
+              const Spacer(),
+              if (admin || x['author'] == me)
+                act(Icons.delete_outline, '', () => run(context, () => db.from('posts').delete().eq('id', x['id']))),
+            ]),
+            if (x['body'] != '') Padding(padding: const EdgeInsets.only(top: 4), child: Text(x['body'])),
+            if (x['image'] != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: InkWell(
+                  onTap: () => zoom(context, x['image']),
+                  child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.network(x['image'], width: double.infinity, fit: BoxFit.fitWidth)),
+                ),
+              ),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              act(Icons.mode_comment_outlined, '${(x['comments'] as List).length}', open),
+              act(
+                  liked ? Icons.favorite : Icons.favorite_border,
+                  '${(x['likes'] as List).length}',
+                  () => run(
+                      context,
+                      () async => liked
+                          ? await db.from('likes').delete().eq('post_id', x['id']).eq('user_id', me)
+                          : await db.from('likes').insert({'post_id': x['id']})),
+                  liked ? Colors.pink : null),
+              act(Icons.ios_share, '', () async {
+                await Clipboard.setData(ClipboardData(text: '${x['body']}\n${x['image'] ?? ''}'.trim()));
+                if (context.mounted) toast(context, 'تم النسخ');
               }),
-          Text('${(x['comments'] as List).length}'),
-        ]),
+              const SizedBox(width: 24),
+            ]),
+          ]),
+        ),
       ]),
     );
   }
