@@ -30,17 +30,25 @@ const userDomain = '@users.xa3ir.app';
 
 const violet = Color(0xFF7C3AED), mint = Color(0xFFEC4899);
 const brand = LinearGradient(colors: [violet, mint], begin: Alignment.topRight, end: Alignment.bottomLeft);
-const night = Color(0xFF07040F), panel = Color(0xFF17112A);
+bool get isLight => prefs.value['light'] == true;
+Color get night => isLight ? const Color(0xFFF5F3FB) : const Color(0xFF07040F);
+Color get panel => isLight ? Colors.white : const Color(0xFF17112A);
 
 ThemeData theme(Brightness b) {
+  final light = b == Brightness.light;
+  final back = light ? const Color(0xFFF5F3FB) : const Color(0xFF07040F);
+  final card = light ? Colors.white : const Color(0xFF17112A);
   final base = ThemeData(
-    colorScheme: ColorScheme.fromSeed(seedColor: violet, brightness: Brightness.dark)
-        .copyWith(surface: night, surfaceContainerLowest: const Color(0xFF060914)),
-    scaffoldBackgroundColor: night,
-    appBarTheme: const AppBarTheme(backgroundColor: panel, scrolledUnderElevation: 0),
+    colorScheme: ColorScheme.fromSeed(seedColor: violet, brightness: b)
+        .copyWith(surface: back, surfaceContainerLowest: light ? const Color(0xFFE9E6F2) : const Color(0xFF060914)),
+    scaffoldBackgroundColor: back,
+    appBarTheme: AppBarTheme(backgroundColor: card, scrolledUnderElevation: 0, centerTitle: true),
+    navigationBarTheme: NavigationBarThemeData(height: 64, indicatorColor: violet.withOpacity(0.25)),
+    filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(backgroundColor: violet, foregroundColor: Colors.white)),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: panel,
+      fillColor: card,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
     ),
   );
@@ -50,11 +58,12 @@ ThemeData theme(Brightness b) {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
-  runApp(MaterialApp(
+  runApp(ValueListenableBuilder(
+    valueListenable: prefs,
+    builder: (_, __, ___) => MaterialApp(
     title: 'xa3ir chat',
     debugShowCheckedModeBanner: false,
-    theme: theme(Brightness.light),
-    darkTheme: theme(Brightness.dark),
+    theme: theme(isLight ? Brightness.light : Brightness.dark),
     builder: (context, child) => ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerLowest,
       child: Center(
@@ -78,6 +87,7 @@ Future<void> main() async {
       stream: db.auth.onAuthStateChange,
       builder: (_, __) => db.auth.currentSession == null ? const Login() : Door(key: ValueKey(me)),
     ),
+  ),
   ));
 }
 
@@ -612,7 +622,7 @@ class _ChatState extends State<Chat> {
         Theme(
           data: Theme.of(context).copyWith(
               textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: Colors.white))),
-          child: content(m),
+          child: DefaultTextStyle.merge(style: TextStyle(color: mine ? Colors.white : null), child: content(m)),
         ),
         reactionsRow((m['id'] as num).toInt()),
         if (prefs.value['time'] != false)
@@ -1037,7 +1047,7 @@ class _ViewProfileState extends State<ViewProfile> {
                         child: Container(
                           width: 100,
                           height: 100,
-                          decoration: const BoxDecoration(color: night, shape: BoxShape.circle),
+                          decoration: BoxDecoration(color: night, shape: BoxShape.circle),
                           child: Container(
                             padding: const EdgeInsets.all(3),
                             decoration: const BoxDecoration(gradient: brand, shape: BoxShape.circle),
@@ -1231,6 +1241,11 @@ class _SettingsState extends State<Settings> {
                   ? null
                   : (v) => run(() => db.from('profiles').update({'is_private': v}).eq('id', me), 'تم')),
           head('المظهر'),
+          SwitchListTile(
+              secondary: Icon(isLight ? Icons.light_mode : Icons.dark_mode),
+              title: const Text('الوضع الساطع'),
+              value: isLight,
+              onChanged: (v) => save('light', v)),
           ListTile(
             leading: const Icon(Icons.text_fields),
             title: const Text('حجم الخط'),
@@ -1474,12 +1489,12 @@ class _ComposeState extends State<Compose> {
 class Messages extends StatelessWidget {
   const Messages({super.key});
   @override
-  Widget build(BuildContext context) => const DefaultTabController(
+  Widget build(BuildContext context) => DefaultTabController(
         length: 2,
         child: SafeArea(
           child: Column(children: [
-            Material(color: panel, child: TabBar(tabs: [Tab(text: 'المحادثات'), Tab(text: 'طلبات المراسلة')])),
-            Expanded(child: TabBarView(children: [Home(), Requests()])),
+            Material(color: panel, child: const TabBar(tabs: [Tab(text: 'المحادثات'), Tab(text: 'طلبات المراسلة')])),
+            const Expanded(child: TabBarView(children: [Home(), Requests()])),
           ]),
         ),
       );
@@ -1660,7 +1675,7 @@ class PostCard extends StatelessWidget {
         if (x['image'] != null)
           InkWell(
               onTap: () => zoom(context, x['image']),
-              child: Image.network(x['image'], width: double.infinity, height: 260, fit: BoxFit.cover)),
+              child: Image.network(x['image'], width: double.infinity, fit: BoxFit.fitWidth)),
         Row(children: [
           IconButton(
               icon: Icon(liked ? Icons.favorite : Icons.favorite_border, color: liked ? Colors.red : null),
@@ -2290,7 +2305,7 @@ class Timeline extends StatefulWidget {
 }
 
 class _TimelineState extends State<Timeline> {
-  List<Map<String, dynamic>> posts = [], reels = [];
+  List<Map<String, dynamic>> posts = [], people = [];
   bool admin = false, loading = true;
 
   @override
@@ -2305,18 +2320,12 @@ class _TimelineState extends State<Timeline> {
       final f = await db.from('follows').select('followed').eq('follower', me);
       final ids = <String>[me, for (final x in f) x['followed']];
       final p = await db.from('posts').select(postFields).inFilter('author', ids).order('created_at').limit(50);
-      final r = await db
-          .from('reels')
-          .select('id,url')
-          .inFilter('author', ids)
-          .eq('status', 'ok')
-          .order('created_at')
-          .limit(10);
+      final r = await db.from('profiles').select().inFilter('id', [for (final x in f) x['followed']]);
       if (mounted) {
         setState(() {
           admin = mine['is_developer'] == true;
           posts = p;
-          reels = r;
+          people = r;
         });
       }
     } catch (e) {
@@ -2331,23 +2340,25 @@ class _TimelineState extends State<Timeline> {
     return RefreshIndicator(
       onRefresh: load,
       child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
-        if (reels.isNotEmpty)
+        if (people.isNotEmpty)
           SizedBox(
-            height: 180,
+            height: 100,
             child: ListView(scrollDirection: Axis.horizontal, children: [
-              for (final r in reels)
-                Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: InkWell(
-                    onTap: () => go(context, Watch(open: r['url'])),
-                    child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: SizedBox(width: 110, child: Thumb(r['url']))),
+              for (final p in people)
+                InkWell(
+                  onTap: () => go(context, ViewProfile(p['id'])),
+                  child: SizedBox(
+                    width: 84,
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Avatar(p),
+                      const SizedBox(height: 6),
+                      Text(p['name'], maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ]),
                   ),
                 ),
             ]),
           ),
-        if (posts.isEmpty && reels.isEmpty)
+        if (posts.isEmpty && people.isEmpty)
           const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('تابع أشخاصاً لتظهر منشوراتهم هنا'))),
         for (final x in posts) PostCard(x, admin, key: ValueKey(x['id']), changed: load),
       ]),
