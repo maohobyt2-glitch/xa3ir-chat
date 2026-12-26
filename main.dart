@@ -222,15 +222,6 @@ class _LoginState extends State<Login> {
                       onPressed: busy ? null : submit,
                       child: Text(busy ? 'لحظة...' : signUp ? 'إنشاء الحساب' : 'دخول'),
                     ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Row(children: [
-                        Expanded(child: Divider()),
-                        Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('أو')),
-                        Expanded(child: Divider()),
-                      ]),
-                    ),
-                    const GoogleButton(),
                   ]),
                 ),
               ]),
@@ -2452,44 +2443,4 @@ class _TimelineState extends State<Timeline> {
       ]),
     );
   }
-}
-
-class GoogleButton extends StatelessWidget {
-  const GoogleButton({super.key});
-
-  Future<void> signIn(BuildContext context) async {
-    HttpServer? server;
-    try {
-      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 3000);
-      await db.auth.signInWithOAuth(OAuthProvider.google,
-          redirectTo: 'http://localhost:3000', authScreenLaunchMode: LaunchMode.externalApplication);
-      await for (final r in server.timeout(const Duration(minutes: 3))) {
-        final code = r.uri.queryParameters['code'];
-        final error = r.uri.queryParameters['error_description'];
-        r.response
-          ..headers.contentType = ContentType.html
-          ..write('<meta charset="utf-8"><h2 dir="rtl">ارجع الآن إلى xa3ir CHAT</h2>');
-        await r.response.close();
-        if (error != null) throw error;
-        if (code != null) {
-          await db.auth.exchangeCodeForSession(code);
-          break;
-        }
-      }
-    } catch (e) {
-      if (context.mounted) toast(context, 'تعذر الدخول بـ Google: $e');
-    } finally {
-      await server?.close(force: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: double.infinity,
-        child: OutlinedButton.icon(
-          icon: const Icon(Icons.g_mobiledata, size: 32),
-          label: const Text('المتابعة بحساب Google'),
-          onPressed: () => signIn(context),
-        ),
-      );
 }
