@@ -188,7 +188,6 @@ class _LoginState extends State<Login> {
                       textInputAction: TextInputAction.next,
                       decoration: InputDecoration(
                         labelText: 'اليوزر أو البريد',
-                        helperText: signUp ? 'سجّل ببريدك لتستطيع استعادة كلمة المرور' : null,
                         prefixIcon: const Icon(Icons.alternate_email),
                       ),
                     ),
@@ -208,15 +207,6 @@ class _LoginState extends State<Login> {
                         ),
                       ),
                     ),
-                    if (!signUp)
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: TextButton(
-                          onPressed: () => Navigator.push(
-                              context, MaterialPageRoute(builder: (_) => ResetPassword(user.text.trim()))),
-                          child: const Text('نسيت كلمة المرور؟'),
-                        ),
-                      ),
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: busy ? null : submit,
@@ -228,86 +218,6 @@ class _LoginState extends State<Login> {
             ),
           ),
         ),
-      );
-}
-
-class ResetPassword extends StatefulWidget {
-  final String start;
-  const ResetPassword(this.start, {super.key});
-  @override
-  State<ResetPassword> createState() => _ResetPasswordState();
-}
-
-class _ResetPasswordState extends State<ResetPassword> {
-  late final email = TextEditingController(text: widget.start.contains('@') ? widget.start : '');
-  final code = TextEditingController(), pass = TextEditingController();
-  bool sent = false, verified = false, busy = false;
-
-  Future<void> run(Future<void> Function() action) async {
-    setState(() => busy = true);
-    try {
-      await action();
-    } on AuthException catch (e) {
-      if (mounted) toast(context, e.message);
-    } catch (e) {
-      if (mounted) toast(context, '$e');
-    }
-    if (mounted) setState(() => busy = false);
-  }
-
-  Future<void> send() => run(() async {
-        final e = email.text.trim().toLowerCase();
-        if (!e.contains('@')) throw 'اكتب البريد الذي سجّلت به';
-        await db.auth.resetPasswordForEmail(e);
-        if (mounted) setState(() => sent = true);
-      });
-
-  Future<void> change() => run(() async {
-        if (pass.text.length < 6) throw 'كلمة المرور 6 أحرف على الأقل';
-        if (!verified) {
-          await db.auth.verifyOTP(
-              type: OtpType.recovery, email: email.text.trim().toLowerCase(), token: code.text.trim());
-          verified = true;
-        }
-        await db.auth.updateUser(UserAttributes(password: pass.text));
-        if (!mounted) return;
-        toast(context, 'تم تغيير كلمة المرور');
-        Navigator.pop(context);
-      });
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('استعادة كلمة المرور')),
-        body: ListView(padding: const EdgeInsets.all(24), children: [
-          Text(sent
-              ? 'إن كان البريد مسجلاً فسيصلك رمز. تفقد أيضاً مجلد الرسائل غير المرغوبة.'
-              : 'اكتب بريدك لنرسل إليك رمزاً. حسابات اليوزر دون بريد يراسل أصحابها المطور.'),
-          const SizedBox(height: 16),
-          TextField(
-              controller: email,
-              enabled: !sent,
-              textDirection: TextDirection.ltr,
-              decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
-          if (sent) ...[
-            const SizedBox(height: 12),
-            TextField(
-                controller: code,
-                keyboardType: TextInputType.number,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(labelText: 'الرمز')),
-            const SizedBox(height: 12),
-            TextField(
-                controller: pass,
-                obscureText: true,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة')),
-          ],
-          const SizedBox(height: 20),
-          FilledButton(
-              onPressed: busy ? null : sent ? change : send,
-              child: Text(sent ? 'تغيير كلمة المرور' : 'إرسال الرمز')),
-          if (sent) TextButton(onPressed: busy ? null : send, child: const Text('إعادة إرسال الرمز')),
-        ]),
       );
 }
 
