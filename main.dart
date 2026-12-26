@@ -6,14 +6,6 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
-import 'package:record/record.dart';import 'push.dart';
-import 'dart:math' as math;
-import 'call.dart';
-import 'extra.dart';
-import 'dart:io';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -1276,11 +1268,7 @@ class _SettingsState extends State<Settings> {
           head('التوثيق'),
           item(Icons.verified, 'المطالبة بالتوثيق (100 متابع)',
               () => run(() => db.rpc('claim_badge'), 'تم توثيقك لمدة 30 يوماً')),
-          item(Icons.shopping_bag, 'شراء التوثيق', () => showDialog(
-              context: context,
-              builder: (_) => const AlertDialog(
-                  title: Text('اشتراك شهري'),
-                  content: Text('تواصل مع المطور @xa3ir للاتفاق على الدفع، وسيفعّل توثيقك لمدة 30 يوماً.')))),
+          item(Icons.shopping_bag, 'شراء التوثيق', () => go(context, const BuyBadge())),
           if (p?['is_developer'] == true) ...[
             head('المطور'),
             SwitchListTile(
