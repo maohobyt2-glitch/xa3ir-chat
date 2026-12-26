@@ -1158,7 +1158,7 @@ class _ViewProfileState extends State<ViewProfile> {
                               InkWell(
                                 onTap: () => go(context, Watch(open: x['url'])),
                                 child: Stack(fit: StackFit.expand, children: [
-                                  Thumb(x['url']),
+                                  ReelThumb(x['url']),
                                   Positioned(
                                     right: 4,
                                     bottom: 4,
@@ -2275,9 +2275,9 @@ class _AppealsState extends State<Appeals> {
 }
 
 // صورة مصغرة للمقطع: من Cloudinary، وإن تعذرت تُعرض أول لقطة من الفيديو
-class Thumb extends StatelessWidget {
+class ReelThumb extends StatelessWidget {
   final String url;
-  const Thumb(this.url, {super.key});
+  const ReelThumb(this.url, {super.key});
 
   @override
   Widget build(BuildContext context) => Image.network(
