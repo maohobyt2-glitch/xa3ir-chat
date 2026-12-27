@@ -621,8 +621,8 @@ class _BuyBadgeState extends State<BuyBadge> {
             : ListView(padding: const EdgeInsets.all(16), children: [
                 SegmentedButton<String>(
                   segments: [
-                    ButtonSegment(value: 'blue', label: Text('أزرق ${info!['blue_price']} دج')),
-                    ButtonSegment(value: 'pink', label: Text('وردي ${info!['pink_price']} دج')),
+                    ButtonSegment(value: 'blue', label: Text('أزرق ${info!['blue_price']}\$')),
+                    ButtonSegment(value: 'pink', label: Text('وردي ${info!['pink_price']}\$')),
                   ],
                   selected: {kind},
                   onSelectionChanged: (v) => setState(() => kind = v.first),
@@ -670,5 +670,78 @@ class _BuyBadgeState extends State<BuyBadge> {
                         : null,
                   ),
               ]),
+      );
+}
+
+class Channels extends StatefulWidget {
+  const Channels({super.key});
+  @override
+  State<Channels> createState() => _ChannelsState();
+}
+
+class _ChannelsState extends State<Channels> {
+  List<Map<String, dynamic>> list = [];
+  Set<String> joined = {};
+  String q = '';
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final c = await db.from('groups').select().eq('is_channel', true).order('name', ascending: true);
+      final j = await db.from('members').select('group_id').eq('user_id', me);
+      if (mounted) {
+        setState(() {
+          list = c;
+          joined = {for (final x in j) x['group_id'] as String};
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('القنوات')),
+        floatingActionButton: FloatingActionButton.extended(
+            icon: const Icon(Icons.add),
+            label: const Text('قناة جديدة'),
+            onPressed: () async {
+              final name = await ask(context, 'اسم القناة', '');
+              if (name != null && name.isNotEmpty) run(() => db.rpc('create_channel', params: {'title': name}));
+            }),
+        body: Column(children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              decoration: const InputDecoration(hintText: 'ابحث عن قناة', prefixIcon: Icon(Icons.search)),
+              onChanged: (v) => setState(() => q = v.toLowerCase()),
+            ),
+          ),
+          Expanded(
+            child: ListView(children: [
+              for (final c in list)
+                if (c['name'].toString().toLowerCase().contains(q))
+                  ListTile(
+                    leading: const CircleAvatar(child: Icon(Icons.campaign)),
+                    title: Text(c['name']),
+                    onTap: joined.contains(c['id'])
+                        ? () => go(context, Chat({...c, 'group': true, 'color': 0xFF3D5AFE}, false))
+                        : null,
+                    trailing: c['owner'] == me
+                        ? const Text('قناتك')
+                        : FilledButton(
+                            onPressed: () => run(() => db.rpc('toggle_channel', params: {'g': c['id']})),
+                            child: Text(joined.contains(c['id']) ? 'مغادرة' : 'انضمام')),
+                  ),
+            ]),
+          ),
+        ]),
       );
 }
