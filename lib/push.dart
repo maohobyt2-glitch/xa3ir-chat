@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
+import 'package:flutter_callkit_incoming/entities/entities.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'main.dart';
 
@@ -15,12 +17,26 @@ const options = FirebaseOptions(
 
 bool _started = false;
 
+// يعمل حتى والتطبيق مغلق: يُظهر شاشة مكالمة واردة ترن
+@pragma('vm:entry-point')
+Future<void> onBackground(RemoteMessage m) async {
+  if (m.data['type'] != 'call') return;
+  await FlutterCallkitIncoming.showCallkitIncoming(CallKitParams(
+    id: '00000000-0000-4000-8000-${m.data['call'].toString().padLeft(12, '0')}',
+    nameCaller: m.data['name'],
+    handle: 'zone chat',
+    type: 0,
+    duration: 45000,
+  ));
+}
+
 Future<void> initPush() async {
   if (!Platform.isAndroid) return;
   try {
     if (!_started) {
       _started = true;
       await Firebase.initializeApp(options: options);
+      FirebaseMessaging.onBackgroundMessage(onBackground);
       FirebaseMessaging.instance.onTokenRefresh.listen(_save);
       db.auth.onAuthStateChange.listen((s) {
         if (s.event == AuthChangeEvent.signedOut) FirebaseMessaging.instance.deleteToken();
