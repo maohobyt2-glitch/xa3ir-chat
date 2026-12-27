@@ -19,10 +19,7 @@ jobs:
           sed -i "s|<application|$P<application|" android/app/src/main/AndroidManifest.xml
           sed -i 's|android:label="[^"]*"|android:label="zone chat"|' android/app/src/main/AndroidManifest.xml
       - run: printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
-      - run: |
-          flutter pub add dev:flutter_launcher_icons
-          printf 'flutter_launcher_icons:\n  android: true\n  image_path: icon.png\n' > flutter_launcher_icons.yaml
-          dart run flutter_launcher_icons
+      - run: for d in android/app/src/main/res/mipmap-*dpi; do cp icon.png "$d/ic_launcher.png"; done
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
@@ -37,10 +34,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
       - run: flutter create --project-name xa3ir_chat --platforms=windows .
-      - run: |
-          flutter pub add dev:flutter_launcher_icons
-          printf 'flutter_launcher_icons:\n  windows:\n    generate: true\n    image_path: icon.png\n    icon_size: 256\n' > flutter_launcher_icons.yaml
-          dart run flutter_launcher_icons
+      - run: cp app_icon.ico windows/runner/resources/app_icon.ico
         shell: bash
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
