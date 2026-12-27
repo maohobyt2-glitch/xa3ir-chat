@@ -357,7 +357,7 @@ Widget nameOf(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, chi
       else if (p['badge'] != null && DateTime.parse(p['badge_until']).isAfter(DateTime.now()))
         Padding(
           padding: const EdgeInsetsDirectional.only(start: 4),
-          child: Icon(Icons.verified, size: 17, color: p['badge'] == 'pink' ? mint : Colors.lightBlue),
+          child: Icon(Icons.verified, size: 17, color: p['badge'] == 'pink' ? const Color(0xFFEC4899) : Colors.lightBlue),
         ),
     ]);
 
@@ -402,7 +402,12 @@ class _HomeState extends State<Home> {
   String query = '';
   late Future<List<Map<String, dynamic>>> users = load();
   Future<List<Map<String, dynamic>>> load() async {
-    final groups = await db.from('groups').select().order('name');
+    final joined = await db.from('members').select('group_id').eq('user_id', me);
+    final groups = await db
+        .from('groups')
+        .select()
+        .eq('is_channel', true)
+        .inFilter('id', [for (final j in joined) j['group_id']]).order('name');
     final people = await db.from('profiles').select().order('name');
     final f = await db.from('follows').select().or('follower.eq.$me,followed.eq.$me');
     final out = {for (final x in f) if (x['follower'] == me) x['followed']};
@@ -410,7 +415,7 @@ class _HomeState extends State<Home> {
       p['friend'] = out.contains(p['id']) && f.any((x) => x['follower'] == p['id']);
     }
     return [
-      for (final g in groups) {...g, 'group': true, 'color': 0xFF6C5CE7, 'bio': 'مجموعة'},
+      for (final g in groups) {...g, 'group': true, 'color': 0xFF3D5AFE, 'bio': '📢 قناة'},
       ...people,
     ];
   }
@@ -430,7 +435,14 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) => Scaffold(
         floatingActionButton: FloatingActionButton.extended(
-            onPressed: newGroup, icon: const Icon(Icons.group_add), label: const Text('مجموعة')),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const Channels()));
+              setState(() {
+                users = load();
+              });
+            },
+            icon: const Icon(Icons.campaign),
+            label: const Text('القنوات')),
         appBar: AppBar(title: const Logo(), actions: [
           IconButton(tooltip: 'الإعدادات', icon: const Icon(Icons.menu), onPressed: () =>
               Navigator.push(context, MaterialPageRoute(builder: (_) => const Settings()))),
@@ -816,6 +828,7 @@ class _ChatState extends State<Chat> {
                 },
               ),
             ),
+            if (!isGroup || widget.other['owner'] == me)
             Padding(
               padding: const EdgeInsets.all(8),
               child: Row(children: [
