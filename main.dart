@@ -2009,12 +2009,21 @@ class Feed extends StatelessWidget {
         length: 2,
         child: SafeArea(
           child: Column(children: [
-            Padding(padding: EdgeInsets.all(8), child: Logo()),
+            Padding(padding: EdgeInsets.all(8), child: Row(children: [SizedBox(width: 48), Expanded(child: Center(child: Logo())), SettingsButton()])),
             TabBar(tabs: [Tab(text: 'من تتابعهم'), Tab(text: 'الكل')]),
             Expanded(child: TabBarView(children: [Timeline(), Posts()])),
           ]),
         ),
       );
+}
+
+class SettingsButton extends StatelessWidget {
+  const SettingsButton({super.key});
+  @override
+  Widget build(BuildContext context) => IconButton(
+      tooltip: 'الإعدادات',
+      icon: const Icon(Icons.settings),
+      onPressed: () => go(context, const Settings()));
 }
 
 class Timeline extends StatefulWidget {
