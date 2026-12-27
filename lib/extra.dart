@@ -745,3 +745,136 @@ class _ChannelsState extends State<Channels> {
         ]),
       );
 }
+
+// الستوري والنوت: تظهر 24 ساعة لمن يتابعك
+class Stories extends StatefulWidget {
+  const Stories({super.key});
+  @override
+  State<Stories> createState() => _StoriesState();
+}
+
+class _StoriesState extends State<Stories> {
+  List<Map<String, dynamic>> people = [], stories = [], notes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final s = await db.from('stories').select().order('created_at', ascending: true);
+      final n = await db.from('notes').select();
+      final ids = {me, for (final a in s) a['author'] as String, for (final a in n) a['author'] as String};
+      final p = await db.from('profiles').select().inFilter('id', ids.toList());
+      p.sort((a, b) => a['id'] == me ? -1 : b['id'] == me ? 1 : 0);
+      if (mounted) {
+        setState(() {
+          stories = s;
+          notes = n;
+          people = p;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> addStory() async {
+    final url = await pickAndUpload(context);
+    if (url != null) await run(() => db.from('stories').insert({'image': url}));
+  }
+
+  Future<void> addNote() async {
+    final body = await ask(context, 'النوت (60 حرفاً)', '');
+    if (body == null || !mounted) return;
+    final song = await ask(context, 'اسم الأغنية (اختياري)', '');
+    if (song == null) return;
+    await run(() => db.rpc('set_note', params: {'body': body, 'song': song}));
+  }
+
+  Future<void> tap(Map<String, dynamic> p) async {
+    final mine = p['id'] == me;
+    final list = [for (final s in stories) if (s['author'] == p['id']) s];
+    if (mine) {
+      final a = await choose(context, {
+        'story': '➕ إضافة ستوري',
+        'note': '🎵 كتابة نوت',
+        if (list.isNotEmpty) 'view': '👁 عرض قصتي',
+      });
+      if (!mounted || a == null) return;
+      if (a == 'story') return addStory();
+      if (a == 'note') return addNote();
+    }
+    if (list.isEmpty) return go(context, ViewProfile(p['id']));
+    go(context, StoryView(p, list));
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 128,
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          for (final p in people)
+            InkWell(
+              onTap: () => tap(p),
+              child: SizedBox(
+                width: 90,
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  for (final n in notes)
+                    if (n['author'] == p['id'])
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(10)),
+                        child: Text('${n['body']}${n['song'] == '' ? '' : '\n🎵 ${n['song']}'}',
+                            maxLines: 3,
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10)),
+                      ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: stories.any((s) => s['author'] == p['id']) ? brand : null),
+                    child: Avatar(p),
+                  ),
+                  Text(p['id'] == me ? 'أنت' : p['name'], maxLines: 1, overflow: TextOverflow.ellipsis),
+                ]),
+              ),
+            ),
+        ]),
+      );
+}
+
+class StoryView extends StatefulWidget {
+  final Map<String, dynamic> p;
+  final List<Map<String, dynamic>> list;
+  const StoryView(this.p, this.list, {super.key});
+  @override
+  State<StoryView> createState() => _StoryViewState();
+}
+
+class _StoryViewState extends State<StoryView> {
+  int i = 0;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(title: Text('${widget.p['name']}  ${i + 1}/${widget.list.length}'), actions: [
+          if (widget.p['id'] == me)
+            IconButton(
+                icon: const Icon(Icons.delete),
+                onPressed: () async {
+                  await db.from('stories').delete().eq('id', widget.list[i]['id']);
+                  if (context.mounted) Navigator.pop(context);
+                }),
+        ]),
+        body: GestureDetector(
+          onTap: () => i + 1 < widget.list.length ? setState(() => i++) : Navigator.pop(context),
+          child: SizedBox.expand(child: Image.network(widget.list[i]['image'], fit: BoxFit.contain)),
+        ),
+      );
+}
