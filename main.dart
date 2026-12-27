@@ -455,6 +455,7 @@ class _HomeState extends State<Home> {
               onChanged: (v) => setState(() => query = v.toLowerCase()),
             ),
           ),
+          const Stories(),
           Expanded(
             child: FutureBuilder(
               future: users,
@@ -1389,32 +1390,14 @@ class Logo extends StatelessWidget {
       ]);
 }
 
-// شعار zone: حلقات متداخلة ونقطة في المركز
+// شعار zone chat من ملف icon.png
 class ZoneMark extends StatelessWidget {
   final double size;
   const ZoneMark(this.size, {super.key});
   @override
-  Widget build(BuildContext context) => CustomPaint(size: Size.square(size), painter: _ZonePainter());
-}
-
-class _ZonePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final w = size.width;
-    final fill = Paint()..shader = brand.createShader(Offset.zero & size);
-    final pen = Paint()
-      ..shader = fill.shader
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = w * 0.09;
-    canvas.drawArc(Rect.fromCircle(center: c, radius: w * 0.45), -0.5, 4.9, false, pen);
-    canvas.drawArc(Rect.fromCircle(center: c, radius: w * 0.28), 2.6, 4.9, false, pen);
-    canvas.drawCircle(c, w * 0.11, fill);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  Widget build(BuildContext context) => ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.24),
+      child: Image.asset('icon.png', width: size, height: size));
 }
 
 class Shell extends StatefulWidget {
@@ -2101,3 +2084,4 @@ class _TimelineState extends State<Timeline> {
     );
   }
 }
+
