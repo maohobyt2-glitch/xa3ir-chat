@@ -32,6 +32,8 @@ const violet = Color(0xFF3D5AFE), mint = Color(0xFF00C2A8);
 const brand = LinearGradient(colors: [violet, mint], begin: Alignment.topRight, end: Alignment.bottomLeft);
 // أكبر من صفر أثناء مشاهدة الريلز، لتملأ نافذة الحاسوب
 final wide = ValueNotifier<int>(0);
+// المتصلون الآن
+final online = ValueNotifier<Set<String>>({});
 bool get isLight => prefs.value['light'] == true;
 Color get night => isLight ? const Color(0xFFF2F5FB) : const Color(0xFF080D18);
 Color get panel => isLight ? Colors.white : const Color(0xFF111A2E);
@@ -254,7 +256,27 @@ class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: online,
+        builder: (context, ids, _) => Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+          _face(),
+          if (ids.contains(widget.p['id']) && widget.p['id'] != me)
+            Positioned(
+              bottom: 0,
+              right: 0,
+              child: Container(
+                width: 13,
+                height: 13,
+                decoration: BoxDecoration(
+                    color: const Color(0xFF23C55E),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: night, width: 2)),
+              ),
+            ),
+        ]),
+      );
+
+  Widget _face() {
     final circle = CircleAvatar(
       backgroundColor: Color(widget.p['color']),
       foregroundColor: Colors.white,
@@ -1281,6 +1303,12 @@ class _SettingsState extends State<Settings> {
               onChanged: p == null
                   ? null
                   : (v) => run(() => db.from('profiles').update({'is_private': v}).eq('id', me), 'تم')),
+          SwitchListTile(
+              secondary: const Icon(Icons.visibility_off),
+              title: const Text('إخفاء اتصالي'),
+              subtitle: const Text('يطبق عند إعادة فتح التطبيق'),
+              value: prefs.value['hide_online'] == true,
+              onChanged: (v) => save('hide_online', v)),
           head('المظهر'),
           SwitchListTile(
               secondary: Icon(isLight ? Icons.light_mode : Icons.dark_mode),
@@ -1408,6 +1436,14 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int tab = 3, version = 0;
+  late final RealtimeChannel presence = db.channel('online');
+
+  @override
+  void dispose() {
+    db.removeChannel(presence);
+    online.value = {};
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -1416,6 +1452,13 @@ class _ShellState extends State<Shell> {
     initPush();
     db.rpc('lift_ban').then((_) {}, onError: (_) {});
     listenCalls(context);
+    presence.onPresenceSync((_) {
+      online.value = {for (final s in presence.presenceState()) for (final p in s.presences) p.payload['id'] as String};
+    }).subscribe((status, _) async {
+      if (status == RealtimeSubscribeStatus.subscribed && prefs.value['hide_online'] != true) {
+        await presence.track({'id': me});
+      }
+    });
   }
 
   @override
@@ -1546,11 +1589,11 @@ class Messages extends StatelessWidget {
   const Messages({super.key});
   @override
   Widget build(BuildContext context) => DefaultTabController(
-        length: 2,
+        length: 3,
         child: SafeArea(
           child: Column(children: [
-            Material(color: panel, child: const TabBar(tabs: [Tab(text: 'المحادثات'), Tab(text: 'طلبات المراسلة')])),
-            const Expanded(child: TabBarView(children: [Home(), Requests()])),
+            Material(color: panel, child: const TabBar(tabs: [Tab(text: 'المحادثات'), Tab(text: 'الطلبات'), Tab(text: 'السيرفرات')])),
+            const Expanded(child: TabBarView(children: [Home(), Requests(), Servers()])),
           ]),
         ),
       );

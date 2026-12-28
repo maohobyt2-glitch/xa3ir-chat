@@ -958,3 +958,163 @@ class _MusicPickerState extends State<MusicPicker> {
         ]),
       );
 }
+
+// سيرفرات مثل Discord: قنوات ورتب وأعضاء
+class Servers extends StatefulWidget {
+  const Servers({super.key});
+  @override
+  State<Servers> createState() => _ServersState();
+}
+
+class _ServersState extends State<Servers> {
+  List<Map<String, dynamic>> list = [];
+  Map<String, String> mine = {};
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final s = await db.from('servers').select().order('name', ascending: true);
+      final j = await db.from('server_members').select('server_id, role').eq('user_id', me);
+      if (mounted) {
+        setState(() {
+          list = s;
+          mine = {for (final x in j) x['server_id'] as String: x['role'] as String};
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        floatingActionButton: FloatingActionButton.extended(
+            heroTag: 'server',
+            icon: const Icon(Icons.add),
+            label: const Text('سيرفر'),
+            onPressed: () async {
+              final name = await ask(context, 'اسم السيرفر', '');
+              if (name != null && name.isNotEmpty) run(() => db.rpc('create_server', params: {'title': name}));
+            }),
+        body: ListView(children: [
+          for (final s in list)
+            ListTile(
+              leading: CircleAvatar(backgroundColor: violet, child: Text(s['name'].toString().characters.first)),
+              title: Text(s['name']),
+              onTap: mine[s['id']] == null
+                  ? null
+                  : () async {
+                      await Navigator.push(
+                          context, MaterialPageRoute(builder: (_) => ServerPage(s, mine[s['id']]!)));
+                      run(() async {});
+                    },
+              trailing: mine[s['id']] == 'owner'
+                  ? const Text('👑')
+                  : FilledButton(
+                      onPressed: () => run(() => db.rpc('join_server', params: {'s': s['id']})),
+                      child: Text(mine[s['id']] == null ? 'انضمام' : 'مغادرة')),
+            ),
+        ]),
+      );
+}
+
+class ServerPage extends StatefulWidget {
+  final Map<String, dynamic> server;
+  final String role;
+  const ServerPage(this.server, this.role, {super.key});
+  @override
+  State<ServerPage> createState() => _ServerPageState();
+}
+
+class _ServerPageState extends State<ServerPage> {
+  List<Map<String, dynamic>> channels = [], members = [];
+  bool get staff => widget.role != 'member';
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final c = await db.from('groups').select().eq('server_id', widget.server['id']).order('name', ascending: true);
+      final u = await db.from('server_members').select('role, profiles(*)').eq('server_id', widget.server['id']);
+      if (mounted) {
+        setState(() {
+          channels = c;
+          members = u;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> manage(Map<String, dynamic> u) async {
+    final p = u['profiles'];
+    if (!staff || p['id'] == me || u['role'] == 'owner') return go(context, ViewProfile(p['id']));
+    final a = await choose(context, {
+      'view': 'عرض البروفايل',
+      if (widget.role == 'owner') 'role': u['role'] == 'admin' ? 'سحب رتبة المشرف' : 'ترقية إلى مشرف',
+      'kick': 'طرد من السيرفر',
+    });
+    if (!mounted || a == null) return;
+    if (a == 'view') return go(context, ViewProfile(p['id']));
+    final args = {'s': widget.server['id'], 'u': p['id']};
+    await run(() => a == 'kick'
+        ? db.rpc('kick_member', params: args)
+        : db.rpc('set_role', params: {...args, 'r': u['role'] == 'admin' ? 'member' : 'admin'}));
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(widget.server['name']), actions: [
+          if (widget.role == 'owner')
+            IconButton(
+                icon: const Icon(Icons.delete_forever),
+                onPressed: () async {
+                  if (await choose(context, {'yes': 'حذف السيرفر نهائياً'}) != 'yes') return;
+                  await db.from('servers').delete().eq('id', widget.server['id']);
+                  if (context.mounted) Navigator.pop(context);
+                }),
+        ]),
+        body: ListView(children: [
+          ListTile(
+            title: const Text('القنوات'),
+            trailing: staff
+                ? IconButton(
+                    icon: const Icon(Icons.add),
+                    onPressed: () async {
+                      final name = await ask(context, 'اسم القناة', '');
+                      if (name != null && name.isNotEmpty) {
+                        run(() => db.rpc('add_channel', params: {'s': widget.server['id'], 'title': name}));
+                      }
+                    })
+                : null,
+          ),
+          for (final c in channels)
+            ListTile(
+              leading: const Icon(Icons.tag),
+              title: Text(c['name']),
+              onTap: () => go(context, Chat({...c, 'group': true, 'color': 0xFF3D5AFE}, false)),
+            ),
+          const Divider(),
+          ListTile(title: Text('الأعضاء (${members.length})')),
+          for (final u in members)
+            ListTile(
+              leading: Avatar(u['profiles']),
+              title: nameOf(u['profiles']),
+              subtitle: Text(u['role'] == 'owner' ? '👑 المالك' : u['role'] == 'admin' ? '🛡 مشرف' : 'عضو'),
+              onTap: () => manage(u),
+            ),
+        ]),
+      );
+}
