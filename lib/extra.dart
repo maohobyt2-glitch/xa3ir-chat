@@ -801,13 +801,26 @@ class _StoriesState extends State<Stories> {
     if (url != null) await run(() => db.from('stories').insert({'image': url}));
   }
 
+  // روابط Deezer تنتهي بعد دقائق، لذلك نجلب رابطاً جديداً عند كل تشغيل
+  Future<void> playNote(String url) async {
+    try {
+      if (url.startsWith('https://api.deezer.com/')) {
+        final r = await http.get(Uri.parse(url));
+        url = jsonDecode(utf8.decode(r.bodyBytes))['preview'] as String;
+      }
+      await player.play(UrlSource(url));
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر تشغيل المعاينة');
+    }
+  }
+
   Future<void> addNote() async {
     final body = await ask(context, 'النوت (60 حرفاً)', '');
     if (body == null || !mounted) return;
     final t = await Navigator.push<Map>(context, MaterialPageRoute(builder: (_) => const MusicPicker()));
     var song = t == null ? '' : '${t['trackName']} - ${t['artistName']}';
     if (song.length > 60) song = song.substring(0, 60);
-    await run(() => db.rpc('set_note', params: {'body': body, 'song': song, 'preview': t?['previewUrl'] ?? ''}));
+    await run(() => db.rpc('set_note', params: {'body': body, 'song': song, 'preview': t?['save'] ?? t?['previewUrl'] ?? ''}));
   }
 
   Future<void> tap(Map<String, dynamic> p) async {
@@ -845,7 +858,7 @@ class _StoriesState extends State<Stories> {
                             ? null
                             : () => player.state == PlayerState.playing
                                 ? player.stop()
-                                : player.play(UrlSource(n['preview'])),
+                                : playNote(n['preview']),
                         child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(10)),
@@ -926,11 +939,30 @@ class _MusicPickerState extends State<MusicPicker> {
     super.dispose();
   }
 
+  // بحث Deezer المجاني، بنفس شكل نتائج iTunes
+  Future<List> deezer(String term) async {
+    try {
+      final r = await http.get(Uri.https('api.deezer.com', '/search', {'q': term, 'limit': '50'}));
+      return [
+        for (final t in jsonDecode(utf8.decode(r.bodyBytes))['data'] as List)
+          {
+            'trackName': t['title'],
+            'artistName': t['artist']['name'],
+            'artworkUrl60': t['album']['cover_small'],
+            'previewUrl': t['preview'],
+            'save': 'https://api.deezer.com/track/${t['id']}',
+          }
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
   Future<void> search(String term) async {
     if (term.trim().isEmpty) return;
     try {
       // نبحث في عدة متاجر معاً لتظهر الأغاني العربية أيضاً
-      final lists = await Future.wait(['us', 'sa', 'eg'].map((country) async {
+      final apple = Future.wait(['us', 'sa', 'eg'].map((country) async {
         try {
           final r = await http.get(Uri.https('itunes.apple.com', '/search',
               {'term': term, 'country': country, 'media': 'music', 'entity': 'song', 'limit': '40'}));
@@ -939,12 +971,15 @@ class _MusicPickerState extends State<MusicPicker> {
           return [];
         }
       }));
+      final lists = [...await apple, await deezer(term)];
       // دمج النتائج بالتناوب دون تكرار
-      final seen = <dynamic>{};
+      final seen = <String>{};
       final found = [];
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < 50; i++) {
         for (final l in lists) {
-          if (i < l.length && l[i]['previewUrl'] != null && seen.add(l[i]['trackId'])) found.add(l[i]);
+          if (i < l.length &&
+              (l[i]['previewUrl'] ?? '') != '' &&
+              seen.add('${l[i]['trackName']}|${l[i]['artistName']}'.toLowerCase())) found.add(l[i]);
         }
       }
       if (mounted) setState(() => tracks = found);
