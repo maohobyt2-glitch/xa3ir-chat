@@ -929,10 +929,25 @@ class _MusicPickerState extends State<MusicPicker> {
   Future<void> search(String term) async {
     if (term.trim().isEmpty) return;
     try {
-      final r = await http.get(
-          Uri.https('itunes.apple.com', '/search', {'term': term, 'media': 'music', 'entity': 'song', 'limit': '40'}));
-      final found = jsonDecode(utf8.decode(r.bodyBytes))['results'] as List;
-      if (mounted) setState(() => tracks = found.where((t) => t['previewUrl'] != null).toList());
+      // نبحث في عدة متاجر معاً لتظهر الأغاني العربية أيضاً
+      final lists = await Future.wait(['us', 'sa', 'eg'].map((country) async {
+        try {
+          final r = await http.get(Uri.https('itunes.apple.com', '/search',
+              {'term': term, 'country': country, 'media': 'music', 'entity': 'song', 'limit': '40'}));
+          return jsonDecode(utf8.decode(r.bodyBytes))['results'] as List;
+        } catch (_) {
+          return [];
+        }
+      }));
+      // دمج النتائج بالتناوب دون تكرار
+      final seen = <dynamic>{};
+      final found = [];
+      for (var i = 0; i < 40; i++) {
+        for (final l in lists) {
+          if (i < l.length && l[i]['previewUrl'] != null && seen.add(l[i]['trackId'])) found.add(l[i]);
+        }
+      }
+      if (mounted) setState(() => tracks = found);
     } catch (e) {
       if (mounted) toast(context, '$e');
     }
