@@ -1592,8 +1592,14 @@ class Messages extends StatelessWidget {
         length: 3,
         child: SafeArea(
           child: Column(children: [
-            Material(color: panel, child: const TabBar(tabs: [Tab(text: 'المحادثات'), Tab(text: 'الطلبات'), Tab(text: 'السيرفرات')])),
-            const Expanded(child: TabBarView(children: [Home(), Requests(), Servers()])),
+            Material(
+                color: panel,
+                child: const TabBar(tabs: [
+                  Tab(text: 'المحادثات'),
+                  Tab(text: 'الطلبات'),
+                  Tab(text: 'السيرفرات'),
+                ])),
+            Expanded(child: TabBarView(children: [Home(), Requests(), Servers()])),
           ]),
         ),
       );
