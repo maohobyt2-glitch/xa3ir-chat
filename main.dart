@@ -3,6 +3,11 @@ import 'dart:math' as math;
 import 'call.dart';
 import 'extra.dart';
 import 'dart:io';
+import 'dart:convert';import 'push.dart';
+import 'dart:math' as math;
+import 'call.dart';
+import 'extra.dart';
+import 'dart:io';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
@@ -135,6 +140,7 @@ class Login extends StatefulWidget {
 
 class _LoginState extends State<Login> {
   final user = TextEditingController(), pass = TextEditingController();
+  final full = TextEditingController();
   bool signUp = false, hide = true, busy = false;
 
   Future<void> submit() async {
@@ -148,7 +154,7 @@ class _LoginState extends State<Login> {
     setState(() => busy = true);
     try {
       if (signUp) {
-        await db.auth.signUp(email: email, password: pass.text, data: {'name': u.split('@').first});
+        await db.auth.signUp(email: email, password: pass.text, data: {'name': full.text.trim().isEmpty ? u.split('@').first : full.text.trim()});
       } else {
         await db.auth.signInWithPassword(email: email, password: pass.text);
       }
@@ -194,6 +200,12 @@ class _LoginState extends State<Login> {
                       onSelectionChanged: (v) => setState(() => signUp = v.first),
                     ),
                     const SizedBox(height: 16),
+                    if (signUp) ...[
+                      TextField(
+                          controller: full,
+                          decoration: const InputDecoration(labelText: 'الاسم', prefixIcon: Icon(Icons.badge))),
+                      const SizedBox(height: 12),
+                    ],
                     TextField(
                       controller: user,
                       textDirection: TextDirection.ltr,
@@ -219,6 +231,10 @@ class _LoginState extends State<Login> {
                         ),
                       ),
                     ),
+                    if (!signUp)
+                      TextButton(
+                          onPressed: () => go(context, ResetPassword(user.text.trim())),
+                          child: const Text('نسيت كلمة المرور؟')),
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: busy ? null : submit,
@@ -230,6 +246,60 @@ class _LoginState extends State<Login> {
             ),
           ),
         ),
+      );
+}
+
+class ResetPassword extends StatefulWidget {
+  final String start;
+  const ResetPassword(this.start, {super.key});
+  @override
+  State<ResetPassword> createState() => _ResetPasswordState();
+}
+
+class _ResetPasswordState extends State<ResetPassword> {
+  late final email = TextEditingController(text: widget.start.contains('@') ? widget.start : '');
+  final code = TextEditingController(), pass = TextEditingController();
+  bool sent = false, verified = false;
+
+  Future<void> submit() async {
+    final e = email.text.trim().toLowerCase();
+    try {
+      if (!sent) {
+        if (!e.contains('@')) throw 'اكتب البريد الذي سجّلت به';
+        await db.auth.resetPasswordForEmail(e);
+        if (mounted) setState(() => sent = true);
+        return;
+      }
+      if (pass.text.length < 6) throw 'كلمة المرور 6 أحرف على الأقل';
+      if (!verified) {
+        await db.auth.verifyOTP(type: OtpType.recovery, email: e, token: code.text.trim());
+        verified = true;
+      }
+      await db.auth.updateUser(UserAttributes(password: pass.text));
+      if (!mounted) return;
+      toast(context, 'تم تغيير كلمة المرور');
+      Navigator.pop(context);
+    } catch (err) {
+      if (mounted) toast(context, err is AuthException ? err.message : '$err');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('استعادة كلمة المرور')),
+        body: ListView(padding: const EdgeInsets.all(24), children: [
+          Text(sent ? 'إن كان البريد مسجلاً فسيصلك رمز' : 'حسابات اليوزر دون بريد يراسل أصحابها المطور'),
+          const SizedBox(height: 16),
+          TextField(controller: email, enabled: !sent, decoration: const InputDecoration(labelText: 'البريد')),
+          if (sent) ...[
+            const SizedBox(height: 12),
+            TextField(controller: code, decoration: const InputDecoration(labelText: 'الرمز')),
+            const SizedBox(height: 12),
+            TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة')),
+          ],
+          const SizedBox(height: 20),
+          FilledButton(onPressed: submit, child: Text(sent ? 'تغيير' : 'إرسال الرمز')),
+        ]),
       );
 }
 
@@ -851,7 +921,7 @@ class _ChatState extends State<Chat> {
                 },
               ),
             ),
-            if (!isGroup || widget.other['owner'] == me)
+            if (!isGroup || widget.other['is_channel'] != true || widget.other['owner'] == me)
             Padding(
               padding: const EdgeInsets.all(8),
               child: Row(children: [
@@ -965,6 +1035,22 @@ class _ProfileState extends State<Profile> {
                 TextField(controller: name, maxLength: 30, decoration: const InputDecoration(labelText: 'الاسم')),
                 const SizedBox(height: 8),
                 TextField(controller: bio, maxLength: 150, decoration: const InputDecoration(labelText: 'النبذة')),
+                ListTile(
+                  leading: const Icon(Icons.alternate_email),
+                  title: Text('${p!['username']}', textDirection: TextDirection.ltr),
+                  subtitle: const Text('تغيير اليوزر: مرتان كل 5 أيام'),
+                  onTap: () async {
+                    final u = await ask(context, 'اليوزر الجديد', '${p!['username']}');
+                    if (u == null || u.isEmpty) return;
+                    try {
+                      await db.rpc('change_username', params: {'new_name': u.toLowerCase()});
+                      await db.auth.refreshSession();
+                      if (mounted) setState(() => p!['username'] = u.toLowerCase());
+                    } on PostgrestException catch (e) {
+                      if (context.mounted) toast(context, e.message);
+                    }
+                  },
+                ),
                 const Text('لون البروفايل'),
                 picker('color'),
                 if (p!['is_developer'] == true) ...[
@@ -1592,14 +1678,8 @@ class Messages extends StatelessWidget {
         length: 3,
         child: SafeArea(
           child: Column(children: [
-            Material(
-                color: panel,
-                child: const TabBar(tabs: [
-                  Tab(text: 'المحادثات'),
-                  Tab(text: 'الطلبات'),
-                  Tab(text: 'السيرفرات'),
-                ])),
-            Expanded(child: TabBarView(children: [Home(), Requests(), Servers()])),
+            Material(color: panel, child: const TabBar(tabs: [Tab(text: 'المحادثات'), Tab(text: 'الطلبات'), Tab(text: 'السيرفرات')])),
+            const Expanded(child: TabBarView(children: [Home(), Requests(), Servers()])),
           ]),
         ),
       );
