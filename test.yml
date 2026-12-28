@@ -1,0 +1,14 @@
+name: test
+on: [push, workflow_dispatch]
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: mkdir -p lib && if [ -f main.dart ]; then mv main.dart lib/; fi
+      - run: flutter create --project-name xa3ir_chat --platforms=android .
+      - run: rm -f test/widget_test.dart
+      - run: flutter pub add 'dev:flutter_test:{"sdk":"flutter"}'
+      - run: flutter test test/ui_test.dart
