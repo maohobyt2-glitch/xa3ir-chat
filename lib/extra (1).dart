@@ -1,0 +1,1272 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:video_player/video_player.dart';
+import 'main.dart';
+
+void go(BuildContext c, Widget page) => Navigator.push(c, MaterialPageRoute(builder: (_) => page));
+String when(DateTime t) => '${t.year}/${t.month}/${t.day} ${t.hour}:${t.minute.toString().padLeft(2, '0')}';
+
+// رابط مقطع داخل المحادثة يفتح المقطع في التطبيق
+Widget linkText(BuildContext context, String body) {
+  final url = RegExp(r'https://res\.cloudinary\.com/rfdajetc/video/\S+\.mp4').firstMatch(body)?.group(0);
+  if (url == null) return Text(body);
+  return TextButton.icon(
+    onPressed: () => go(context, Watch(open: url)),
+    icon: const Icon(Icons.play_circle, size: 32),
+    label: Text(body.replaceAll(url, '').trim()),
+  );
+}
+
+class Watch extends StatefulWidget {
+  final String? open;
+  const Watch({super.key, this.open});
+  @override
+  State<Watch> createState() => _WatchState();
+}
+
+class _WatchState extends State<Watch> {
+  final pages = PageController();
+  List<Map<String, dynamic>>? reels;
+  bool admin = false, busy = false;
+  int index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => wide.value++);
+    load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => wide.value--);
+    pages.dispose();
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    try {
+      final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
+      var q = db.from('reels').select('*, profiles!reels_author_fkey(*), reel_likes(user_id), reel_comments(id)');
+      if (widget.open != null) q = q.eq('url', widget.open!);
+      final r = await q.order('created_at').limit(30);
+      if (!mounted) return;
+      final first = reels == null;
+      setState(() {
+        admin = mine['is_developer'] == true;
+        reels = r;
+        index = index.clamp(0, r.isEmpty ? 0 : r.length - 1);
+      });
+      if (first) seen(0);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  void seen(int i) {
+    if (i < (reels?.length ?? 0)) db.rpc('watched', params: {'reel': reels![i]['id']}).then((_) {}, onError: (_) {});
+  }
+
+  void move(int step) {
+    final next = index + step;
+    if (next < 0 || next >= (reels?.length ?? 0)) return;
+    pages.animateToPage(next, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      await load();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> upload() async {
+    final picked = await FilePicker.platform.pickFiles(type: FileType.video);
+    final path = picked?.files.single.path;
+    if (path == null || !mounted) return;
+    final title = await ask(context, 'عنوان المقطع', '');
+    if (title == null || !mounted) return;
+    setState(() => busy = true);
+    await run(() async {
+      if (title.length > 100) throw 'العنوان حتى 100 حرف';
+      if (await File(path).length() > 15 * 1024 * 1024) throw 'الحد الأقصى 15 ميغابايت';
+      final check = VideoPlayerController.file(File(path));
+      await check.initialize();
+      final length = check.value.duration;
+      await check.dispose();
+      if (length > const Duration(seconds: 60)) throw 'الحد الأقصى دقيقة واحدة';
+      final signed = (await db.functions.invoke('sign')).data as Map;
+      final request = http.MultipartRequest('POST', Uri.parse(signed['url']))
+        ..fields.addAll(Map<String, String>.from(signed['fields']))
+        ..files.add(await http.MultipartFile.fromPath('file', path));
+      final response = await http.Response.fromStream(await request.send());
+      if (response.statusCode != 200) throw 'تعذر الرفع';
+      final row = await db
+          .from('reels')
+          .insert({'url': jsonDecode(response.body)['secure_url'], 'title': title})
+          .select('id')
+          .single();
+      if (mounted) toast(context, 'جارٍ فحص المقطع...');
+      await db.functions.invoke('moderate', body: {'id': row['id']});
+    });
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> share(Map<String, dynamic> r) => run(() async {
+        final f = await db.from('follows').select().or('follower.eq.$me,followed.eq.$me');
+        final mine = {for (final x in f) if (x['follower'] == me) x['followed']};
+        final ids = [for (final x in f) if (x['followed'] == me && mine.contains(x['follower'])) x['follower']];
+        final friends = await db.from('profiles').select('id,name').inFilter('id', ids);
+        if (!mounted) return;
+        final to = await choose(context, {
+          'copy': '🔗 نسخ الرابط',
+          for (final p in friends.take(8)) p['id']: 'إرسال إلى ${p['name']}',
+        });
+        if (to == null) return;
+        if (to == 'copy') {
+          await Clipboard.setData(ClipboardData(text: r['url']));
+        } else {
+          await db.from('messages').insert({'receiver': to, 'body': '🎬 ${r['title']}\n${r['url']}'});
+        }
+        if (mounted) toast(context, 'تم');
+      });
+
+  Widget act(IconData icon, String label, VoidCallback tap, [Color color = Colors.white]) => Column(children: [
+        IconButton(
+            icon: Icon(icon, color: color.withOpacity(0.9), size: 28, shadows: const [Shadow(blurRadius: 8)]),
+            onPressed: tap),
+        if (label != '') Text(label, style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 8)])),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final list = reels;
+    final r = list == null || list.isEmpty ? null : list[index];
+    final liked = r != null && (r['reel_likes'] as List).any((l) => l['user_id'] == me);
+    return Theme(
+     data: theme(Brightness.dark),
+     child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => move(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => move(1),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(children: [
+            if (list == null)
+              const Center(child: CircularProgressIndicator())
+            else if (list.isEmpty)
+              const Center(child: Text('لا توجد ريلز'))
+            else
+              PageView(
+                controller: pages,
+                scrollDirection: Axis.vertical,
+                onPageChanged: (i) {
+                  setState(() => index = i);
+                  seen(i);
+                },
+                children: [for (final x in list) Player(x['url'], key: ValueKey(x['id']))],
+              ),
+            if (r != null)
+              Positioned(
+                left: 80,
+                right: 14,
+                bottom: 28,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  InkWell(
+                    onTap: () => go(context, ViewProfile(r['author'])),
+                    child: Text('@${r['profiles']['username'] ?? r['profiles']['name']}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 16, shadows: [Shadow(blurRadius: 8)])),
+                  ),
+                  if (r['title'] != '')
+                    Text(r['title'], maxLines: 3, style: const TextStyle(shadows: [Shadow(blurRadius: 8)])),
+                  Text('👁 ${r['views_count'] ?? 0}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  if (r['status'] != 'ok') Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض'),
+                ]),
+              ),
+            Positioned(
+              left: 10,
+              bottom: 28,
+              child: Column(children: [
+                if (Platform.isWindows) ...[
+                  act(Icons.keyboard_arrow_up, '', () => move(-1)),
+                  act(Icons.keyboard_arrow_down, '', () => move(1)),
+                ],
+                if (r != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: InkWell(
+                      onTap: () => go(context, ViewProfile(r['author'])),
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                        child: Avatar(r['profiles']),
+                      ),
+                    ),
+                  ),
+                if (r != null) ...[
+                  act(liked ? Icons.favorite : Icons.favorite_border, '${(r['reel_likes'] as List).length}',
+                      () => run(() async => liked
+                          ? await db.from('reel_likes').delete().eq('reel_id', r['id']).eq('user_id', me)
+                          : await db.from('reel_likes').insert({'reel_id': r['id']})),
+                      liked ? Colors.red : Colors.white),
+                  act(Icons.mode_comment, '${(r['reel_comments'] as List).length}', () async {
+                    await showModalBottomSheet(
+                        context: context, isScrollControlled: true, builder: (_) => ReelComments(r['id'], admin));
+                    load();
+                  }),
+                  act(Icons.share, '', () => share(r)),
+                  if (admin && r['status'] != 'ok')
+                    act(Icons.check_circle, '', () => run(() => db.rpc('review_reel', params: {'reel': r['id']})),
+                        Colors.green),
+                  if (admin || r['author'] == me)
+                    act(Icons.delete, '', () => run(() => db.from('reels').delete().eq('id', r['id']))),
+                ],
+                if (widget.open == null) ...[
+                  act(Icons.search, '', () => go(context, const ReelSearch())),
+                  act(Icons.history, '', () => go(context, const History())),
+                  busy ? const CircularProgressIndicator() : act(Icons.video_call, '', () => upload(), mint),
+                ],
+              ]),
+            ),
+            if (widget.open != null)
+              const Positioned(top: 8, right: 8, child: SafeArea(child: BackButton(color: Colors.white))),
+          ]),
+        ),
+      ),
+    ));
+  }
+}
+
+class Player extends StatefulWidget {
+  final String url;
+  const Player(this.url, {super.key});
+  @override
+  State<Player> createState() => _PlayerState();
+}
+
+class _PlayerState extends State<Player> {
+  late final VideoPlayerController video = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+
+  @override
+  void initState() {
+    super.initState();
+    video.initialize().then((_) {
+      if (!mounted) return;
+      video.setLooping(true);
+      video.play();
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    video.dispose();
+    super.dispose();
+  }
+
+  // يوقف المقطع عند فتح صفحة فوقه
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) video.pause();
+  }
+
+  void toggle() => video.value.isPlaying ? video.pause() : video.play();
+  void skip(int s) => video.seekTo(video.value.position + Duration(seconds: s));
+
+  @override
+  Widget build(BuildContext context) {
+    if (!video.value.isInitialized) return const Center(child: CircularProgressIndicator());
+    return LayoutBuilder(builder: (context, box) {
+      final ratio = video.value.aspectRatio;
+      // على الشاشة الطولية يملأ المقطع الطولي الشاشة كلها
+      final fill = ratio < 1 && box.maxWidth / box.maxHeight < 0.8;
+      return Stack(fit: StackFit.expand, children: [
+        GestureDetector(
+          onTap: toggle,
+          child: ClipRect(
+            child: FittedBox(
+              fit: fill ? BoxFit.cover : BoxFit.contain,
+              child: SizedBox(width: ratio * 1000, height: 1000, child: VideoPlayer(video)),
+            ),
+          ),
+        ),
+        ValueListenableBuilder(
+          valueListenable: video,
+          builder: (_, v, __) => v.isPlaying
+              ? const SizedBox()
+              : const IgnorePointer(child: Center(child: Icon(Icons.play_arrow, size: 90, color: Colors.white54))),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: VideoProgressIndicator(video,
+              allowScrubbing: true,
+              padding: const EdgeInsets.only(top: 14),
+              colors: const VideoProgressColors(playedColor: Colors.white)),
+        ),
+      ]);
+    });
+  }
+}
+
+class History extends StatelessWidget {
+  const History({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('سجل المشاهدة')),
+        body: FutureBuilder(
+          future: db.from('reel_views').select('seen_at, reels(url,title)').order('seen_at').limit(50),
+          builder: (_, s) => !s.hasData
+              ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
+              : ListView(children: [
+                  for (final v in s.data!)
+                    if (v['reels'] != null)
+                      ListTile(
+                        leading: const Icon(Icons.play_circle),
+                        title: Text(v['reels']['title'] == '' ? 'مقطع' : v['reels']['title']),
+                        subtitle: Text(when(DateTime.parse(v['seen_at']).toLocal())),
+                        onTap: () => go(context, Watch(open: v['reels']['url'])),
+                      ),
+                ]),
+        ),
+      );
+}
+
+// الرسائل المؤجلة
+Future<void> writeLetter(BuildContext context, String to) async {
+  final body = await ask(context, 'رسالتك المؤجلة', '');
+  if (body == null || body.isEmpty || !context.mounted) return;
+  final now = DateTime.now();
+  final day = await showDatePicker(
+      context: context,
+      initialDate: now.add(const Duration(days: 1)),
+      firstDate: now.add(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 1825)));
+  if (day == null) return;
+  try {
+    await db.from('letters').insert({'receiver': to, 'body': body, 'open_at': day.toUtc().toIso8601String()});
+    if (context.mounted) toast(context, 'ستُفتح في ${when(day)}');
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+  }
+}
+
+class Letters extends StatelessWidget {
+  const Letters({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الرسائل المؤجلة')),
+        body: FutureBuilder(
+          future: db.rpc('my_letters'),
+          builder: (_, s) => !s.hasData
+              ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
+              : ListView(children: [
+                  for (final l in s.data as List)
+                    ListTile(
+                      leading: Icon(l['body'] == null ? Icons.lock_clock : Icons.drafts),
+                      title: Text('${l['mine'] ? 'إلى' : 'من'} ${l['who']}'),
+                      subtitle: Text(
+                          '${l['body'] ?? 'مقفلة'}\nتُفتح: ${when(DateTime.parse(l['open_at']).toLocal())}'),
+                    ),
+                ]),
+        ),
+      );
+}
+
+// شاشة الحظر: طعن واحد فقط
+class Door extends StatefulWidget {
+  const Door({super.key});
+  @override
+  State<Door> createState() => _DoorState();
+}
+
+class _DoorState extends State<Door> {
+  late Future<Map<String, dynamic>> mine = load();
+  final text = TextEditingController();
+
+  Future<Map<String, dynamic>> load() async {
+    try {
+      await db.rpc('lift_ban');
+    } catch (_) {}
+    final p = await db.from('profiles').select().eq('id', me).single();
+    if (p['banned'] == true) p['appeal'] = await db.from('appeals').select().eq('user_id', me).maybeSingle();
+    return p;
+  }
+
+  void reload() => setState(() {
+        mine = load();
+      });
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+        future: mine,
+        builder: (context, s) {
+          final p = s.data;
+          if (p != null && p['banned'] != true) return const Shell();
+          if (p == null && !s.hasError) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          final until = p?['banned_until'];
+          return Scaffold(
+            body: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(children: [
+                  const Icon(Icons.block, size: 72, color: Colors.red),
+                  Text(p == null ? 'تعذر الاتصال' : 'تم حظر حسابك',
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  if (p != null)
+                    Text(until == null ? 'المدة: إلى الأبد' : 'ينتهي: ${when(DateTime.parse(until).toLocal())}'),
+                  const SizedBox(height: 24),
+                  if (p != null && p['appeal'] == null) ...[
+                    const Text('لك طعن واحد فقط'),
+                    TextField(controller: text, maxLength: 500, maxLines: 3),
+                    FilledButton(
+                        onPressed: () async {
+                          if (text.text.trim().isEmpty) return;
+                          try {
+                            await db.from('appeals').insert({'body': text.text.trim()});
+                            reload();
+                          } catch (e) {
+                            if (context.mounted) toast(context, '$e');
+                          }
+                        },
+                        child: const Text('تقديم طعن')),
+                  ],
+                  if (p?['appeal'] != null)
+                    Text(p!['appeal']['rejected'] == true ? 'رُفض طعنك' : 'طعنك قيد المراجعة'),
+                  OutlinedButton(onPressed: reload, child: const Text('تحديث')),
+                  TextButton(onPressed: () => db.auth.signOut(), child: const Text('الدخول بحساب آخر')),
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+}
+
+class Pleas extends StatefulWidget {
+  const Pleas({super.key});
+  @override
+  State<Pleas> createState() => _PleasState();
+}
+
+class _PleasState extends State<Pleas> {
+  late Future<List<Map<String, dynamic>>> list = load();
+
+  Future<List<Map<String, dynamic>>> load() =>
+      db.from('appeals').select('*, profiles(*)').eq('rejected', false).order('created_at');
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      if (mounted) {
+        setState(() {
+          list = load();
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الطعون')),
+        body: FutureBuilder(
+          future: list,
+          builder: (_, s) => !s.hasData
+              ? Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator())
+              : ListView(children: [
+                  for (final a in s.data!)
+                    ListTile(
+                      leading: Avatar(a['profiles']),
+                      title: nameOf(a['profiles']),
+                      subtitle: Text(a['body']),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(
+                            icon: const Icon(Icons.lock_open, color: Colors.green),
+                            onPressed: () =>
+                                run(() => db.rpc('set_ban_for', params: {'target': a['user_id'], 'days': 0}))),
+                        IconButton(
+                            icon: const Icon(Icons.close, color: Colors.red),
+                            onPressed: () => run(() =>
+                                db.from('appeals').update({'rejected': true}).eq('user_id', a['user_id']))),
+                      ]),
+                    ),
+                ]),
+        ),
+      );
+}
+
+class ReelSearch extends StatefulWidget {
+  const ReelSearch({super.key});
+  @override
+  State<ReelSearch> createState() => _ReelSearchState();
+}
+
+class _ReelSearchState extends State<ReelSearch> {
+  String q = '';
+  late final all = db
+      .from('reels')
+      .select('url, title, profiles!reels_author_fkey(name, username)')
+      .eq('status', 'ok')
+      .order('created_at')
+      .limit(200);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+            title: TextField(
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'ابحث بالعنوان أو صاحب المقطع'),
+          onChanged: (v) => setState(() => q = v.trim().toLowerCase()),
+        )),
+        body: FutureBuilder(
+          future: all,
+          builder: (_, s) {
+            if (!s.hasData) {
+              return Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator());
+            }
+            final found = s.data!
+                .where((r) => '${r['title']} ${r['profiles']['name']} ${r['profiles']['username']}'
+                    .toLowerCase()
+                    .contains(q))
+                .toList();
+            if (found.isEmpty) return const Center(child: Text('لا توجد نتائج'));
+            return GridView.count(crossAxisCount: 3, childAspectRatio: 0.6, mainAxisSpacing: 2, crossAxisSpacing: 2, children: [
+              for (final r in found)
+                InkWell(
+                  onTap: () => go(context, Watch(open: r['url'])),
+                  child: Stack(fit: StackFit.expand, children: [
+                    ReelThumb(r['url']),
+                    Positioned(
+                      bottom: 4,
+                      left: 4,
+                      right: 4,
+                      child: Text(r['title'] == '' ? '@${r['profiles']['username']}' : r['title'],
+                          maxLines: 2,
+                          style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 6)])),
+                    ),
+                  ]),
+                ),
+            ]);
+          },
+        ),
+      );
+}
+
+// شراء التوثيق: المستخدم يحوّل المبلغ ويرسل رقم العملية، والمالك يتأكد ويوافق
+class BuyBadge extends StatefulWidget {
+  const BuyBadge({super.key});
+  @override
+  State<BuyBadge> createState() => _BuyBadgeState();
+}
+
+class _BuyBadgeState extends State<BuyBadge> {
+  Map<String, dynamic>? info;
+  List<Map<String, dynamic>> orders = [];
+  bool owner = false;
+  String kind = 'blue';
+  final ref = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final mine = await db.from('profiles').select('is_owner').eq('id', me).single();
+      final i = await db.from('payment_info').select().single();
+      final o = await db.from('badge_orders').select('*, profiles(name, username)').order('created_at').limit(50);
+      if (mounted) {
+        setState(() {
+          owner = mine['is_owner'] == true;
+          info = i;
+          orders = o;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> edit(String key, String title) async {
+    final v = await ask(context, title, '${info![key]}');
+    if (v == null || v.isEmpty) return;
+    await run(() => db.from('payment_info').update({key: key == 'wallet' ? v : int.parse(v)}).eq('id', 1));
+  }
+
+  String state(String s) => s == 'ok' ? 'تم التفعيل ✅' : s == 'no' ? 'مرفوض' : 'قيد التحقق';
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('شراء التوثيق')),
+        body: info == null
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(padding: const EdgeInsets.all(16), children: [
+                SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(value: 'blue', label: Text('أزرق ${info!['blue_price']}\$')),
+                    ButtonSegment(value: 'pink', label: Text('وردي ${info!['pink_price']}\$')),
+                  ],
+                  selected: {kind},
+                  onSelectionChanged: (v) => setState(() => kind = v.first),
+                ),
+                const SizedBox(height: 16),
+                const Text('1. حوّل المبلغ إلى:'),
+                Row(children: [
+                  Expanded(child: SelectableText(info!['wallet'], textDirection: TextDirection.ltr)),
+                  IconButton(
+                      icon: const Icon(Icons.copy),
+                      onPressed: () => Clipboard.setData(ClipboardData(text: info!['wallet']))),
+                ]),
+                const Text('2. اكتب رقم العملية من الوصل:'),
+                TextField(controller: ref, maxLength: 60),
+                FilledButton(
+                  onPressed: () => run(() async {
+                    await db.from('badge_orders').insert({'kind': kind, 'ref': ref.text.trim()});
+                    ref.clear();
+                  }),
+                  child: const Text('إرسال الطلب'),
+                ),
+                const Text('يُفعَّل التوثيق لمدة 30 يوماً بعد التأكد من وصول المبلغ.'),
+                if (owner) ...[
+                  const Divider(),
+                  TextButton(onPressed: () => edit('wallet', 'رقم المحفظة'), child: const Text('تعديل المحفظة')),
+                  TextButton(onPressed: () => edit('blue_price', 'سعر الأزرق'), child: const Text('سعر الأزرق')),
+                  TextButton(onPressed: () => edit('pink_price', 'سعر الوردي'), child: const Text('سعر الوردي')),
+                ],
+                const Divider(),
+                for (final o in orders)
+                  ListTile(
+                    title: Text('@${o['profiles']['username']} · ${o['kind'] == 'pink' ? 'وردي' : 'أزرق'}'),
+                    subtitle: Text('${o['ref']}\n${state(o['status'])}'),
+                    trailing: owner && o['status'] == 'pending'
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                                icon: const Icon(Icons.check_circle, color: Colors.green),
+                                onPressed: () =>
+                                    run(() => db.rpc('review_order', params: {'order_id': o['id'], 'accept': true}))),
+                            IconButton(
+                                icon: const Icon(Icons.cancel, color: Colors.red),
+                                onPressed: () =>
+                                    run(() => db.rpc('review_order', params: {'order_id': o['id'], 'accept': false}))),
+                          ])
+                        : null,
+                  ),
+              ]),
+      );
+}
+
+class Channels extends StatefulWidget {
+  const Channels({super.key});
+  @override
+  State<Channels> createState() => _ChannelsState();
+}
+
+class _ChannelsState extends State<Channels> {
+  List<Map<String, dynamic>> list = [];
+  Set<String> joined = {};
+  String q = '';
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final c = await db.from('groups').select().eq('is_channel', true).order('name', ascending: true);
+      final j = await db.from('members').select('group_id').eq('user_id', me);
+      if (mounted) {
+        setState(() {
+          list = c;
+          joined = {for (final x in j) x['group_id'] as String};
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('القنوات')),
+        floatingActionButton: FloatingActionButton.extended(
+            icon: const Icon(Icons.add),
+            label: const Text('قناة جديدة'),
+            onPressed: () async {
+              final name = await ask(context, 'اسم القناة', '');
+              if (name != null && name.isNotEmpty) run(() => db.rpc('create_channel', params: {'title': name}));
+            }),
+        body: Column(children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              decoration: const InputDecoration(hintText: 'ابحث عن قناة', prefixIcon: Icon(Icons.search)),
+              onChanged: (v) => setState(() => q = v.toLowerCase()),
+            ),
+          ),
+          Expanded(
+            child: ListView(children: [
+              for (final c in list)
+                if (c['name'].toString().toLowerCase().contains(q))
+                  ListTile(
+                    leading: const CircleAvatar(child: Icon(Icons.campaign)),
+                    title: Text(c['name']),
+                    onTap: joined.contains(c['id'])
+                        ? () => go(context, Chat({...c, 'group': true, 'color': 0xFF3D5AFE}, false))
+                        : null,
+                    trailing: c['owner'] == me
+                        ? IconButton(
+                            icon: const Icon(Icons.delete),
+                            onPressed: () async {
+                              if (await choose(context, {'yes': 'حذف القناة ورسائلها'}) != 'yes') return;
+                              run(() => db.rpc('delete_channel', params: {'g': c['id']}));
+                            })
+                        : FilledButton(
+                            onPressed: () => run(() => db.rpc('toggle_channel', params: {'g': c['id']})),
+                            child: Text(joined.contains(c['id']) ? 'مغادرة' : 'انضمام')),
+                  ),
+            ]),
+          ),
+        ]),
+      );
+}
+
+// الستوري والنوت: تظهر 24 ساعة لمن يتابعك
+class Stories extends StatefulWidget {
+  const Stories({super.key});
+  @override
+  State<Stories> createState() => _StoriesState();
+}
+
+class _StoriesState extends State<Stories> {
+  List<Map<String, dynamic>> people = [], stories = [], notes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  final player = AudioPlayer();
+
+  @override
+  void dispose() {
+    player.dispose();
+    super.dispose();
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final s = await db.from('stories').select().order('created_at', ascending: true);
+      final n = await db.from('notes').select();
+      final ids = {me, for (final a in s) a['author'] as String, for (final a in n) a['author'] as String};
+      final p = await db.from('profiles').select().inFilter('id', ids.toList());
+      p.sort((a, b) => a['id'] == me ? -1 : b['id'] == me ? 1 : 0);
+      if (mounted) {
+        setState(() {
+          stories = s;
+          notes = n;
+          people = p;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> addStory() async {
+    final url = await pickAndUpload(context);
+    if (url != null) await run(() => db.from('stories').insert({'image': url}));
+  }
+
+  // روابط Deezer تنتهي بعد دقائق، لذلك نجلب رابطاً جديداً عند كل تشغيل
+  Future<void> playNote(String url) async {
+    try {
+      await player.play(UrlSource(await freshPreview(url)));
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر تشغيل المعاينة');
+    }
+  }
+
+  Future<void> addNote() async {
+    final body = await ask(context, 'النوت (60 حرفاً)', '');
+    if (body == null || !mounted) return;
+    final t = await Navigator.push<Map>(context, MaterialPageRoute(builder: (_) => const MusicPicker()));
+    if (!mounted) return;
+    var text = body.trim();
+    if (text.isEmpty && t == null) return toast(context, 'اكتب نصاً أو اختر أغنية');
+    if (text.isEmpty) text = '🎵';
+    if (text.length > 60) text = text.substring(0, 60);
+    var song = t == null ? '' : '${t['trackName']} - ${t['artistName']}';
+    if (song.length > 60) song = song.substring(0, 60);
+    await run(() => db.rpc('set_note', params: {'body': text, 'song': song, 'preview': t?['save'] ?? t?['previewUrl'] ?? ''}));
+  }
+
+  Future<void> tap(Map<String, dynamic> p) async {
+    final mine = p['id'] == me;
+    final list = [for (final s in stories) if (s['author'] == p['id']) s];
+    if (mine) {
+      final a = await choose(context, {
+        'story': '➕ إضافة ستوري',
+        'note': '🎵 كتابة نوت',
+        if (list.isNotEmpty) 'view': '👁 عرض قصتي',
+      });
+      if (!mounted || a == null) return;
+      if (a == 'story') return addStory();
+      if (a == 'note') return addNote();
+    }
+    if (list.isEmpty) return go(context, ViewProfile(p['id']));
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => StoryView(p, list)));
+    await run(() async {});
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 128,
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          for (final p in people)
+            InkWell(
+              onTap: () => tap(p),
+              child: SizedBox(
+                width: 90,
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  for (final n in notes)
+                    if (n['author'] == p['id'])
+                      InkWell(
+                        onTap: (n['preview'] ?? '') == ''
+                            ? null
+                            : () => player.state == PlayerState.playing
+                                ? player.stop()
+                                : playNote(n['preview']),
+                        child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(10)),
+                        child: Text('${n['body']}${n['song'] == '' ? '' : '\n🎵 ${n['song']}'}',
+                            maxLines: 3,
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10)),
+                      ),
+                      ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: stories.any((s) => s['author'] == p['id']) ? brand : null),
+                    child: Avatar(p),
+                  ),
+                  Text(p['id'] == me ? 'أنت' : p['name'], maxLines: 1, overflow: TextOverflow.ellipsis),
+                ]),
+              ),
+            ),
+        ]),
+      );
+}
+
+class StoryView extends StatefulWidget {
+  final Map<String, dynamic> p;
+  final List<Map<String, dynamic>> list;
+  const StoryView(this.p, this.list, {super.key});
+  @override
+  State<StoryView> createState() => _StoryViewState();
+}
+
+class _StoryViewState extends State<StoryView> {
+  int i = 0;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(title: Text('${widget.p['name']}  ${i + 1}/${widget.list.length}'), actions: [
+          if (widget.p['id'] == me)
+            IconButton(
+                icon: const Icon(Icons.delete),
+                onPressed: () async {
+                  await db.from('stories').delete().eq('id', widget.list[i]['id']);
+                  if (context.mounted) Navigator.pop(context);
+                }),
+        ]),
+        body: GestureDetector(
+          onTap: () => i + 1 < widget.list.length ? setState(() => i++) : Navigator.pop(context),
+          child: SizedBox.expand(child: Image.network(widget.list[i]['image'], fit: BoxFit.contain)),
+        ),
+      );
+}
+
+// البحث عن أغنية مع معاينة 30 ثانية من فهرس iTunes
+Future<String> freshPreview(String url) async {
+  if (!url.startsWith('https://api.deezer.com/')) return url;
+  final r = await http.get(Uri.parse(url));
+  return jsonDecode(utf8.decode(r.bodyBytes))['preview'] as String;
+}
+
+class MusicPicker extends StatefulWidget {
+  const MusicPicker({super.key});
+  @override
+  State<MusicPicker> createState() => _MusicPickerState();
+}
+
+class _MusicPickerState extends State<MusicPicker> {
+  final player = AudioPlayer();
+  List tracks = [];
+  String? playing;
+  Map<String, Map> saved = {}; // الأغاني المحفوظة، مفتاحها رابط الأغنية
+  bool showSaved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    search('top hits');
+    loadSaved();
+  }
+
+  String keyOf(Map t) => (t['save'] ?? t['previewUrl']) as String;
+
+  String cut(dynamic v) {
+    final x = '${v ?? ''}';
+    return x.length > 200 ? x.substring(0, 200) : x;
+  }
+
+  Future<void> loadSaved() async {
+    try {
+      final rows = await db.from('saved_songs').select().order('at', ascending: false);
+      if (!mounted) return;
+      setState(() => saved = {
+            for (final r in rows)
+              r['url'] as String: {
+                'trackName': r['title'],
+                'artistName': r['artist'],
+                'artworkUrl60': r['art'],
+                'previewUrl': r['url'],
+              }
+          });
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> toggleSaved(Map t) async {
+    final url = keyOf(t);
+    try {
+      if (saved.containsKey(url)) {
+        await db.from('saved_songs').delete().eq('url', url);
+      } else {
+        await db.from('saved_songs').insert({
+          'url': url,
+          'title': cut(t['trackName']),
+          'artist': cut(t['artistName']),
+          'art': t['artworkUrl60'] ?? '',
+        });
+      }
+      await loadSaved();
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> preview(String url) async {
+    try {
+      if (playing == url) {
+        await player.stop();
+        setState(() => playing = null);
+        return;
+      }
+      setState(() => playing = url);
+      await player.play(UrlSource(await freshPreview(url)));
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر تشغيل المعاينة');
+    }
+  }
+
+  @override
+  void dispose() {
+    player.dispose();
+    super.dispose();
+  }
+
+  // بحث Deezer المجاني، بنفس شكل نتائج iTunes
+  Future<List> deezer(String term) async {
+    try {
+      final r = await http.get(Uri.https('api.deezer.com', '/search', {'q': term, 'limit': '50'}));
+      return [
+        for (final t in jsonDecode(utf8.decode(r.bodyBytes))['data'] as List)
+          {
+            'trackName': t['title'],
+            'artistName': t['artist']['name'],
+            'artworkUrl60': t['album']['cover_small'],
+            'previewUrl': t['preview'],
+            'save': 'https://api.deezer.com/track/${t['id']}',
+          }
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> search(String term) async {
+    if (term.trim().isEmpty) return;
+    try {
+      // نبحث في عدة متاجر معاً لتظهر الأغاني العربية أيضاً
+      final apple = Future.wait(['us', 'sa', 'eg'].map((country) async {
+        try {
+          final r = await http.get(Uri.https('itunes.apple.com', '/search',
+              {'term': term, 'country': country, 'media': 'music', 'entity': 'song', 'limit': '40'}));
+          return jsonDecode(utf8.decode(r.bodyBytes))['results'] as List;
+        } catch (_) {
+          return [];
+        }
+      }));
+      final lists = [...await apple, await deezer(term)];
+      // دمج النتائج بالتناوب دون تكرار
+      final seen = <String>{};
+      final found = [];
+      for (var i = 0; i < 50; i++) {
+        for (final l in lists) {
+          if (i < l.length &&
+              (l[i]['previewUrl'] ?? '') != '' &&
+              seen.add('${l[i]['trackName']}|${l[i]['artistName']}'.toLowerCase())) found.add(l[i]);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          tracks = found;
+          showSaved = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+            title: TextField(
+                textInputAction: TextInputAction.search,
+                onSubmitted: search,
+                decoration: const InputDecoration(hintText: 'بحث في الموسيقى')),
+            actions: [
+              IconButton(
+                  tooltip: 'الأغاني المحفوظة',
+                  icon: Icon(showSaved ? Icons.bookmarks : Icons.bookmarks_outlined),
+                  onPressed: () => setState(() => showSaved = !showSaved)),
+            ]),
+        body: ListView(children: [
+          if (showSaved && saved.isEmpty)
+            const Padding(padding: EdgeInsets.all(24), child: Text('لا توجد أغانٍ محفوظة', textAlign: TextAlign.center)),
+          for (final t in showSaved ? saved.values.toList() : tracks)
+            ListTile(
+              leading: Image.network(t['artworkUrl60'] ?? '', width: 48, errorBuilder: (_, __, ___) => const Icon(Icons.music_note)),
+              title: Text('${t['trackName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${t['artistName']}', maxLines: 1),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                    icon: Icon(saved.containsKey(keyOf(t)) ? Icons.bookmark : Icons.bookmark_border),
+                    onPressed: () => toggleSaved(t as Map)),
+                IconButton(
+                    icon: Icon(playing == t['previewUrl'] ? Icons.stop_circle : Icons.play_circle),
+                    onPressed: () => preview(t['previewUrl'] as String)),
+              ]),
+              onTap: () => Navigator.pop(context, t as Map),
+            ),
+        ]),
+      );
+}
+
+// سيرفرات مثل Discord: قنوات ورتب وأعضاء
+class Servers extends StatefulWidget {
+  const Servers({super.key});
+  @override
+  State<Servers> createState() => _ServersState();
+}
+
+class _ServersState extends State<Servers> {
+  List<Map<String, dynamic>> list = [];
+  Map<String, String> mine = {};
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final s = await db.from('servers').select().order('name', ascending: true);
+      final j = await db.from('server_members').select('server_id, role').eq('user_id', me);
+      if (mounted) {
+        setState(() {
+          list = s;
+          mine = {for (final x in j) x['server_id'] as String: x['role'] as String};
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        floatingActionButton: FloatingActionButton.extended(
+            heroTag: 'server',
+            icon: const Icon(Icons.add),
+            label: const Text('سيرفر'),
+            onPressed: () async {
+              final name = await ask(context, 'اسم السيرفر', '');
+              if (name != null && name.isNotEmpty) run(() => db.rpc('create_server', params: {'title': name}));
+            }),
+        body: ListView(children: [
+          for (final s in list)
+            ListTile(
+              leading: CircleAvatar(backgroundColor: violet, child: Text(s['name'].toString().characters.first)),
+              title: Text(s['name']),
+              onTap: mine[s['id']] == null
+                  ? null
+                  : () async {
+                      await Navigator.push(
+                          context, MaterialPageRoute(builder: (_) => ServerPage(s, mine[s['id']]!)));
+                      run(() async {});
+                    },
+              trailing: mine[s['id']] == 'owner'
+                  ? const Text('👑')
+                  : FilledButton(
+                      onPressed: () => run(() => db.rpc('join_server', params: {'s': s['id']})),
+                      child: Text(mine[s['id']] == null ? 'انضمام' : 'مغادرة')),
+            ),
+        ]),
+      );
+}
+
+class ServerPage extends StatefulWidget {
+  final Map<String, dynamic> server;
+  final String role;
+  const ServerPage(this.server, this.role, {super.key});
+  @override
+  State<ServerPage> createState() => _ServerPageState();
+}
+
+class _ServerPageState extends State<ServerPage> {
+  List<Map<String, dynamic>> channels = [], members = [];
+  bool get staff => widget.role != 'member';
+
+  @override
+  void initState() {
+    super.initState();
+    run(() async {});
+  }
+
+  Future<void> run(Future<dynamic> Function() action) async {
+    try {
+      await action();
+      final c = await db.from('groups').select().eq('server_id', widget.server['id']).order('name', ascending: true);
+      final u = await db.from('server_members').select('role, title, profiles(*)').eq('server_id', widget.server['id']);
+      if (mounted) {
+        setState(() {
+          channels = c;
+          members = u;
+        });
+      }
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> manage(Map<String, dynamic> u) async {
+    final p = u['profiles'];
+    if (!staff || p['id'] == me || u['role'] == 'owner') return go(context, ViewProfile(p['id']));
+    final a = await choose(context, {
+      'view': 'عرض البروفايل',
+      if (widget.role == 'owner') 'role': u['role'] == 'admin' ? 'سحب رتبة المشرف' : 'ترقية إلى مشرف',
+      'title': 'رتبة مخصصة',
+      'kick': 'طرد من السيرفر',
+    });
+    if (!mounted || a == null) return;
+    if (a == 'view') return go(context, ViewProfile(p['id']));
+    final args = {'s': widget.server['id'], 'u': p['id']};
+    if (a == 'title') {
+      final name = await ask(context, 'اسم الرتبة (فارغ للحذف)', u['title'] ?? '');
+      if (name != null) run(() => db.rpc('set_title', params: {...args, 't': name}));
+      return;
+    }
+    await run(() => a == 'kick'
+        ? db.rpc('kick_member', params: args)
+        : db.rpc('set_role', params: {...args, 'r': u['role'] == 'admin' ? 'member' : 'admin'}));
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(widget.server['name']), actions: [
+          if (widget.role == 'owner')
+            IconButton(
+                icon: const Icon(Icons.delete_forever),
+                onPressed: () async {
+                  if (await choose(context, {'yes': 'حذف السيرفر نهائياً'}) != 'yes') return;
+                  await db.from('servers').delete().eq('id', widget.server['id']);
+                  if (context.mounted) Navigator.pop(context);
+                }),
+        ]),
+        body: ListView(children: [
+          ListTile(
+            title: const Text('القنوات'),
+            trailing: staff
+                ? IconButton(
+                    icon: const Icon(Icons.add),
+                    onPressed: () async {
+                      final name = await ask(context, 'اسم القناة', '');
+                      if (name != null && name.isNotEmpty) {
+                        run(() => db.rpc('add_channel', params: {'s': widget.server['id'], 'title': name}));
+                      }
+                    })
+                : null,
+          ),
+          for (final c in channels)
+            ListTile(
+              leading: const Icon(Icons.tag),
+              title: Text(c['name']),
+              onTap: () => go(context, Chat({...c, 'group': true, 'color': 0xFF3D5AFE}, false)),
+              trailing: staff
+                  ? IconButton(
+                      icon: const Icon(Icons.delete),
+                      onPressed: () async {
+                        if (await choose(context, {'yes': 'حذف القناة ورسائلها'}) != 'yes') return;
+                        run(() => db.rpc('delete_channel', params: {'g': c['id']}));
+                      })
+                  : null,
+            ),
+          const Divider(),
+          ListTile(title: Text('الأعضاء (${members.length})')),
+          for (final u in members)
+            ListTile(
+              leading: Avatar(u['profiles']),
+              title: nameOf(u['profiles']),
+              subtitle: Text((u['role'] == 'owner' ? '👑 المالك' : u['role'] == 'admin' ? '🛡 مشرف' : 'عضو') +
+                  (u['title'] == null || u['title'] == '' ? '' : ' · ${u['title']}')),
+              onTap: () => manage(u),
+            ),
+        ]),
+      );
+}
