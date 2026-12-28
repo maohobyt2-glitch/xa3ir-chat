@@ -9,6 +9,7 @@ import 'call.dart';
 import 'extra.dart';
 import 'dart:io';
 import 'dart:convert';
+import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
@@ -607,6 +608,38 @@ class _ChatState extends State<Chat> {
   Map<int, List<Map<String, dynamic>>> reactionsByMsg = {};
   RealtimeChannel? reactionsChannel;
 
+  // مؤشر "يكتب الآن" في المحادثات الفردية
+  RealtimeChannel? typingChannel;
+  bool typing = false;
+  Timer? typingTimer;
+  DateTime lastTyping = DateTime(0);
+
+  void listenTyping() {
+    if (isGroup) return;
+    final ids = [me, widget.other['id'] as String]..sort();
+    typingChannel = db.channel('typing-${ids.join('-')}')
+      ..onBroadcast(
+        event: 'typing',
+        callback: (p) {
+          if (!mounted) return;
+          typingTimer?.cancel();
+          setState(() => typing = true);
+          typingTimer = Timer(const Duration(seconds: 3), () {
+            if (mounted) setState(() => typing = false);
+          });
+        },
+      )
+      ..subscribe();
+  }
+
+  void sendTyping(String text) {
+    // من يخفي اتصاله لا يرسل المؤشر
+    if (text.isEmpty || prefs.value['hide_online'] == true) return;
+    if (DateTime.now().difference(lastTyping) < const Duration(seconds: 2)) return;
+    lastTyping = DateTime.now();
+    typingChannel?.sendBroadcastMessage(event: 'typing', payload: {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -614,6 +647,7 @@ class _ChatState extends State<Chat> {
       if (mounted) setState(() => names = {for (final p in list) p['id']: p['name']});
     });
     loadReactions();
+    listenTyping();
     reactionsChannel = db.channel('reactions-${widget.other['id']}')
       ..onPostgresChanges(
         event: PostgresChangeEvent.all,
@@ -801,6 +835,8 @@ class _ChatState extends State<Chat> {
   void dispose() {
     rec.dispose();
     input.dispose();
+    typingTimer?.cancel();
+    if (typingChannel != null) db.removeChannel(typingChannel!);
     reactionsChannel?.unsubscribe();
     if (reactionsChannel != null) db.removeChannel(reactionsChannel!);
     super.dispose();
@@ -921,6 +957,10 @@ class _ChatState extends State<Chat> {
                 },
               ),
             ),
+            if (typing)
+              const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: Text('يكتب الآن…', style: TextStyle(color: mint, fontSize: 12))),
             if (!isGroup || widget.other['is_channel'] != true || widget.other['owner'] == me)
             Padding(
               padding: const EdgeInsets.all(8),
@@ -940,6 +980,7 @@ class _ChatState extends State<Chat> {
                 Expanded(
                   child: TextField(
                     controller: input,
+                    onChanged: sendTyping,
                     onSubmitted: (_) => send(),
                     decoration: InputDecoration(
                         hintText: recording ? 'جارٍ التسجيل...' : secret ? 'رسالة سرية' : 'اكتب رسالة'),
