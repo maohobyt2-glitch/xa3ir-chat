@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -735,7 +736,12 @@ class _ChannelsState extends State<Channels> {
                         ? () => go(context, Chat({...c, 'group': true, 'color': 0xFF3D5AFE}, false))
                         : null,
                     trailing: c['owner'] == me
-                        ? const Text('قناتك')
+                        ? IconButton(
+                            icon: const Icon(Icons.delete),
+                            onPressed: () async {
+                              if (await choose(context, {'yes': 'حذف القناة ورسائلها'}) != 'yes') return;
+                              run(() => db.rpc('delete_channel', params: {'g': c['id']}));
+                            })
                         : FilledButton(
                             onPressed: () => run(() => db.rpc('toggle_channel', params: {'g': c['id']})),
                             child: Text(joined.contains(c['id']) ? 'مغادرة' : 'انضمام')),
@@ -760,6 +766,14 @@ class _StoriesState extends State<Stories> {
   void initState() {
     super.initState();
     run(() async {});
+  }
+
+  final player = AudioPlayer();
+
+  @override
+  void dispose() {
+    player.dispose();
+    super.dispose();
   }
 
   Future<void> run(Future<dynamic> Function() action) async {
@@ -790,9 +804,10 @@ class _StoriesState extends State<Stories> {
   Future<void> addNote() async {
     final body = await ask(context, 'النوت (60 حرفاً)', '');
     if (body == null || !mounted) return;
-    final song = await ask(context, 'اسم الأغنية (اختياري)', '');
-    if (song == null) return;
-    await run(() => db.rpc('set_note', params: {'body': body, 'song': song}));
+    final t = await Navigator.push<Map>(context, MaterialPageRoute(builder: (_) => const MusicPicker()));
+    var song = t == null ? '' : '${t['trackName']} - ${t['artistName']}';
+    if (song.length > 60) song = song.substring(0, 60);
+    await run(() => db.rpc('set_note', params: {'body': body, 'song': song, 'preview': t?['previewUrl'] ?? ''}));
   }
 
   Future<void> tap(Map<String, dynamic> p) async {
@@ -809,7 +824,8 @@ class _StoriesState extends State<Stories> {
       if (a == 'note') return addNote();
     }
     if (list.isEmpty) return go(context, ViewProfile(p['id']));
-    go(context, StoryView(p, list));
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => StoryView(p, list)));
+    await run(() async {});
   }
 
   @override
@@ -824,7 +840,13 @@ class _StoriesState extends State<Stories> {
                 child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
                   for (final n in notes)
                     if (n['author'] == p['id'])
-                      Container(
+                      InkWell(
+                        onTap: (n['preview'] ?? '') == ''
+                            ? null
+                            : () => player.state == PlayerState.playing
+                                ? player.stop()
+                                : player.play(UrlSource(n['preview'])),
+                        child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(10)),
                         child: Text('${n['body']}${n['song'] == '' ? '' : '\n🎵 ${n['song']}'}',
@@ -832,6 +854,7 @@ class _StoriesState extends State<Stories> {
                             textAlign: TextAlign.center,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 10)),
+                      ),
                       ),
                   const SizedBox(height: 4),
                   Container(
@@ -879,6 +902,68 @@ class _StoryViewState extends State<StoryView> {
       );
 }
 
+// البحث عن أغنية مع معاينة 30 ثانية من فهرس iTunes
+class MusicPicker extends StatefulWidget {
+  const MusicPicker({super.key});
+  @override
+  State<MusicPicker> createState() => _MusicPickerState();
+}
+
+class _MusicPickerState extends State<MusicPicker> {
+  final player = AudioPlayer();
+  List tracks = [];
+  String? playing;
+
+  @override
+  void initState() {
+    super.initState();
+    search('top hits');
+  }
+
+  @override
+  void dispose() {
+    player.dispose();
+    super.dispose();
+  }
+
+  Future<void> search(String term) async {
+    if (term.trim().isEmpty) return;
+    try {
+      final r = await http.get(
+          Uri.https('itunes.apple.com', '/search', {'term': term, 'media': 'music', 'entity': 'song', 'limit': '40'}));
+      final found = jsonDecode(utf8.decode(r.bodyBytes))['results'] as List;
+      if (mounted) setState(() => tracks = found.where((t) => t['previewUrl'] != null).toList());
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+            title: TextField(
+                textInputAction: TextInputAction.search,
+                onSubmitted: search,
+                decoration: const InputDecoration(hintText: 'بحث في الموسيقى'))),
+        body: ListView(children: [
+          for (final t in tracks)
+            ListTile(
+              leading: Image.network(t['artworkUrl60'] ?? '', width: 48, errorBuilder: (_, __, ___) => const Icon(Icons.music_note)),
+              title: Text('${t['trackName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${t['artistName']}', maxLines: 1),
+              trailing: IconButton(
+                  icon: Icon(playing == t['previewUrl'] ? Icons.stop_circle : Icons.play_circle),
+                  onPressed: () {
+                    final url = t['previewUrl'] as String;
+                    playing == url ? player.stop() : player.play(UrlSource(url));
+                    setState(() => playing = playing == url ? null : url);
+                  }),
+              onTap: () => Navigator.pop(context, t as Map),
+            ),
+        ]),
+      );
+}
+
 // سيرفرات مثل Discord: قنوات ورتب وأعضاء
 class Servers extends StatefulWidget {
   const Servers({super.key});
@@ -915,16 +1000,13 @@ class _ServersState extends State<Servers> {
   @override
   Widget build(BuildContext context) => Scaffold(
         floatingActionButton: FloatingActionButton.extended(
-          heroTag: 'server',
-          icon: const Icon(Icons.add),
-          label: const Text('سيرفر'),
-          onPressed: () async {
-            final name = await ask(context, 'اسم السيرفر', '');
-            if (name != null && name.isNotEmpty) {
-              run(() => db.rpc('create_server', params: {'title': name}));
-            }
-          },
-        ),
+            heroTag: 'server',
+            icon: const Icon(Icons.add),
+            label: const Text('سيرفر'),
+            onPressed: () async {
+              final name = await ask(context, 'اسم السيرفر', '');
+              if (name != null && name.isNotEmpty) run(() => db.rpc('create_server', params: {'title': name}));
+            }),
         body: ListView(children: [
           for (final s in list)
             ListTile(
@@ -934,17 +1016,14 @@ class _ServersState extends State<Servers> {
                   ? null
                   : () async {
                       await Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => ServerPage(s, mine[s['id']]!)),
-                      );
+                          context, MaterialPageRoute(builder: (_) => ServerPage(s, mine[s['id']]!)));
                       run(() async {});
                     },
               trailing: mine[s['id']] == 'owner'
                   ? const Text('👑')
                   : FilledButton(
                       onPressed: () => run(() => db.rpc('join_server', params: {'s': s['id']})),
-                      child: Text(mine[s['id']] == null ? 'انضمام' : 'مغادرة'),
-                    ),
+                      child: Text(mine[s['id']] == null ? 'انضمام' : 'مغادرة')),
             ),
         ]),
       );
@@ -972,7 +1051,7 @@ class _ServerPageState extends State<ServerPage> {
     try {
       await action();
       final c = await db.from('groups').select().eq('server_id', widget.server['id']).order('name', ascending: true);
-      final u = await db.from('server_members').select('role, profiles(*)').eq('server_id', widget.server['id']);
+      final u = await db.from('server_members').select('role, title, profiles(*)').eq('server_id', widget.server['id']);
       if (mounted) {
         setState(() {
           channels = c;
@@ -990,11 +1069,17 @@ class _ServerPageState extends State<ServerPage> {
     final a = await choose(context, {
       'view': 'عرض البروفايل',
       if (widget.role == 'owner') 'role': u['role'] == 'admin' ? 'سحب رتبة المشرف' : 'ترقية إلى مشرف',
+      'title': 'رتبة مخصصة',
       'kick': 'طرد من السيرفر',
     });
     if (!mounted || a == null) return;
     if (a == 'view') return go(context, ViewProfile(p['id']));
     final args = {'s': widget.server['id'], 'u': p['id']};
+    if (a == 'title') {
+      final name = await ask(context, 'اسم الرتبة (فارغ للحذف)', u['title'] ?? '');
+      if (name != null) run(() => db.rpc('set_title', params: {...args, 't': name}));
+      return;
+    }
     await run(() => a == 'kick'
         ? db.rpc('kick_member', params: args)
         : db.rpc('set_role', params: {...args, 'r': u['role'] == 'admin' ? 'member' : 'admin'}));
@@ -1005,13 +1090,12 @@ class _ServerPageState extends State<ServerPage> {
         appBar: AppBar(title: Text(widget.server['name']), actions: [
           if (widget.role == 'owner')
             IconButton(
-              icon: const Icon(Icons.delete_forever),
-              onPressed: () async {
-                if (await choose(context, {'yes': 'حذف السيرفر نهائياً'}) != 'yes') return;
-                await db.from('servers').delete().eq('id', widget.server['id']);
-                if (context.mounted) Navigator.pop(context);
-              },
-            ),
+                icon: const Icon(Icons.delete_forever),
+                onPressed: () async {
+                  if (await choose(context, {'yes': 'حذف السيرفر نهائياً'}) != 'yes') return;
+                  await db.from('servers').delete().eq('id', widget.server['id']);
+                  if (context.mounted) Navigator.pop(context);
+                }),
         ]),
         body: ListView(children: [
           ListTile(
@@ -1024,8 +1108,7 @@ class _ServerPageState extends State<ServerPage> {
                       if (name != null && name.isNotEmpty) {
                         run(() => db.rpc('add_channel', params: {'s': widget.server['id'], 'title': name}));
                       }
-                    },
-                  )
+                    })
                 : null,
           ),
           for (final c in channels)
@@ -1033,6 +1116,14 @@ class _ServerPageState extends State<ServerPage> {
               leading: const Icon(Icons.tag),
               title: Text(c['name']),
               onTap: () => go(context, Chat({...c, 'group': true, 'color': 0xFF3D5AFE}, false)),
+              trailing: staff
+                  ? IconButton(
+                      icon: const Icon(Icons.delete),
+                      onPressed: () async {
+                        if (await choose(context, {'yes': 'حذف القناة ورسائلها'}) != 'yes') return;
+                        run(() => db.rpc('delete_channel', params: {'g': c['id']}));
+                      })
+                  : null,
             ),
           const Divider(),
           ListTile(title: Text('الأعضاء (${members.length})')),
@@ -1040,7 +1131,8 @@ class _ServerPageState extends State<ServerPage> {
             ListTile(
               leading: Avatar(u['profiles']),
               title: nameOf(u['profiles']),
-              subtitle: Text(u['role'] == 'owner' ? '👑 المالك' : u['role'] == 'admin' ? '🛡 مشرف' : 'عضو'),
+              subtitle: Text((u['role'] == 'owner' ? '👑 المالك' : u['role'] == 'admin' ? '🛡 مشرف' : 'عضو') +
+                  (u['title'] == null || u['title'] == '' ? '' : ' · ${u['title']}')),
               onTap: () => manage(u),
             ),
         ]),
