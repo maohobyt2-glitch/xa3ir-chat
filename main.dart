@@ -7,6 +7,7 @@ import 'dart:convert';import 'push.dart';
 import 'dart:math' as math;
 import 'call.dart';
 import 'extra.dart';
+import 'ui.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
@@ -299,7 +300,10 @@ class _ResetPasswordState extends State<ResetPassword> {
             TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة')),
           ],
           const SizedBox(height: 20),
-          FilledButton(onPressed: submit, child: Text(sent ? 'تغيير' : 'إرسال الرمز')),
+          Busy(
+              action: submit,
+              builder: (tap, busy) =>
+                  FilledButton(onPressed: tap, child: busy ? spinner : Text(sent ? 'تغيير' : 'إرسال الرمز'))),
         ]),
       );
 }
@@ -808,6 +812,8 @@ class _ChatState extends State<Chat> {
       if (text == null || text.isEmpty) return;
       final mark = (m['body'] as String).startsWith(secretMark) ? secretMark : '';
       change = {'body': '$mark$text', 'edited': true};
+    } else if (!await confirmDelete(context, 'ستُحذف هذه الرسالة عند الجميع، ولا يمكن استرجاعها.')) {
+      return;
     }
     try {
       await db.from('messages').update(change).eq('id', m['id']);
@@ -842,7 +848,19 @@ class _ChatState extends State<Chat> {
     super.dispose();
   }
 
+  bool recordBusy = false, imageBusy = false;
+
   Future<void> record() async {
+    if (recordBusy) return;
+    recordBusy = true;
+    try {
+      await recordStep();
+    } finally {
+      recordBusy = false;
+    }
+  }
+
+  Future<void> recordStep() async {
     try {
       if (!recording) {
         if (!await rec.hasPermission()) return;
@@ -888,12 +906,15 @@ class _ChatState extends State<Chat> {
   }
 
   Future<void> sendImage() async {
-    final url = await pickAndUpload(context);
-    if (url == null) return;
+    if (imageBusy) return;
+    setState(() => imageBusy = true);
     try {
-      await db.from('messages').insert({...target, 'body': '', 'image': url});
+      final url = await pickAndUpload(context);
+      if (url != null) await db.from('messages').insert({...target, 'body': '', 'image': url});
     } catch (_) {
       if (mounted) toast(context, 'لم تُرسل الصورة');
+    } finally {
+      if (mounted) setState(() => imageBusy = false);
     }
   }
 
@@ -904,8 +925,10 @@ class _ChatState extends State<Chat> {
     try {
       await db.from('messages').insert({...target, 'body': secret ? '$secretMark$text' : text});
     } catch (_) {
-      input.text = text;
-      if (mounted) toast(context, 'لم تُرسل الرسالة، حاول مجدداً');
+      if (!mounted) return;
+      input.text = input.text.isEmpty ? text : '$text ${input.text}';
+      input.selection = TextSelection.collapsed(offset: input.text.length);
+      toast(context, 'لم تُرسل الرسالة، حاول مجدداً');
     }
   }
 
@@ -957,6 +980,7 @@ class _ChatState extends State<Chat> {
                 },
               ),
             ),
+            if (imageBusy) const LinearProgressIndicator(),
             if (typing)
               const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),
@@ -1288,9 +1312,13 @@ class _ViewProfileState extends State<ViewProfile> {
                             load();
                           })
                       : Column(children: [
-                          FilledButton(
-                              onPressed: toggle,
-                              child: Text(following ? 'إلغاء المتابعة' : followsMe ? 'رد المتابعة' : 'متابعة')),
+                          Busy(
+                              action: toggle,
+                              builder: (tap, busy) => FilledButton(
+                                  onPressed: tap,
+                                  child: busy
+                                      ? spinner
+                                      : Text(following ? 'إلغاء المتابعة' : followsMe ? 'رد المتابعة' : 'متابعة'))),
                           if (following && followsMe)
                             TextButton(
                                 onPressed: () => Navigator.push(
@@ -1681,6 +1709,32 @@ class Compose extends StatefulWidget {
 class _ComposeState extends State<Compose> {
   final input = TextEditingController();
   String? image;
+  bool uploading = false, posting = false;
+
+  Future<void> addImage() async {
+    setState(() => uploading = true);
+    final url = await pickAndUpload(context);
+    if (!mounted) return;
+    setState(() {
+      uploading = false;
+      if (url != null) image = url;
+    });
+  }
+
+  Future<void> publish() async {
+    if (posting || uploading) return;
+    if (input.text.trim().isEmpty && image == null) return toast(context, 'اكتب شيئاً أو أضف صورة');
+    setState(() => posting = true);
+    try {
+      await db.from('posts').insert({'body': input.text.trim(), 'image': image});
+      // posting تبقى true بعد النجاح حتى لا يُرسل المنشور مرتين
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => posting = false);
+      toast(context, 'تعذر النشر، تحقق من الاتصال وحاول مجدداً');
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -1690,23 +1744,13 @@ class _ComposeState extends State<Compose> {
               decoration: const InputDecoration(hintText: 'ماذا يحدث؟')),
           if (image != null) Image.network(image!, height: 220),
           TextButton.icon(
-            icon: const Icon(Icons.image),
-            label: const Text('إضافة صورة'),
-            onPressed: () async {
-              final url = await pickAndUpload(context);
-              if (url != null && mounted) setState(() => image = url);
-            },
+            icon: uploading ? spinner : const Icon(Icons.image),
+            label: Text(uploading ? 'جارٍ رفع الصورة...' : 'إضافة صورة'),
+            onPressed: uploading || posting ? null : addImage,
           ),
           FilledButton(
-            child: const Text('نشر'),
-            onPressed: () async {
-              try {
-                await db.from('posts').insert({'body': input.text.trim(), 'image': image});
-                if (context.mounted) Navigator.pop(context);
-              } catch (e) {
-                if (context.mounted) toast(context, 'تعذر النشر: $e');
-              }
-            },
+            onPressed: uploading || posting ? null : publish,
+            child: posting ? spinner : const Text('نشر'),
           ),
         ]),
       );
@@ -1768,8 +1812,16 @@ class _RequestsState extends State<Requests> {
                   leading: Avatar(p),
                   title: nameOf(p),
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(icon: const Icon(Icons.check_circle, color: Colors.green), onPressed: () => answer(p['id'], true)),
-                    IconButton(icon: const Icon(Icons.cancel, color: Colors.red), onPressed: () => answer(p['id'], false)),
+                    Busy(
+                        key: ValueKey('yes-${p['id']}'),
+                        action: () => answer(p['id'], true),
+                        builder: (tap, busy) => IconButton(
+                            icon: busy ? spinner : const Icon(Icons.check_circle, color: Colors.green), onPressed: tap)),
+                    Busy(
+                        key: ValueKey('no-${p['id']}'),
+                        action: () => answer(p['id'], false),
+                        builder: (tap, busy) => IconButton(
+                            icon: busy ? spinner : const Icon(Icons.cancel, color: Colors.red), onPressed: tap)),
                   ]),
                 ),
             ]);
@@ -1880,7 +1932,7 @@ class PostCard extends StatelessWidget {
     }
   }
 
-  Widget act(IconData icon, String label, VoidCallback tap, [Color? color]) => InkWell(
+  Widget act(IconData icon, String label, VoidCallback? tap, [Color? color]) => InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: tap,
         child: Padding(
@@ -1927,7 +1979,12 @@ class PostCard extends StatelessWidget {
               ),
               const Spacer(),
               if (admin || x['author'] == me)
-                act(Icons.delete_outline, '', () => run(context, () => db.from('posts').delete().eq('id', x['id']))),
+                Busy(
+                    action: () async {
+                      if (!await confirmDelete(context, 'ستُحذف هذه التغريدة نهائياً مع تعليقاتها وإعجاباتها.')) return;
+                      if (context.mounted) await run(context, () => db.from('posts').delete().eq('id', x['id']));
+                    },
+                    builder: (tap, busy) => act(Icons.delete_outline, '', tap)),
             ]),
             if (x['body'] != '') Padding(padding: const EdgeInsets.only(top: 4), child: Text(x['body'])),
             if (x['image'] != null)
@@ -1942,15 +1999,14 @@ class PostCard extends StatelessWidget {
               ),
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               act(Icons.mode_comment_outlined, '${(x['comments'] as List).length}', open),
-              act(
-                  liked ? Icons.favorite : Icons.favorite_border,
-                  '${(x['likes'] as List).length}',
-                  () => run(
+              Busy(
+                  action: () => run(
                       context,
                       () async => liked
                           ? await db.from('likes').delete().eq('post_id', x['id']).eq('user_id', me)
                           : await db.from('likes').insert({'post_id': x['id']})),
-                  liked ? Colors.pink : null),
+                  builder: (tap, busy) => act(liked ? Icons.favorite : Icons.favorite_border,
+                      '${(x['likes'] as List).length}', tap, liked ? Colors.pink : null)),
               act(Icons.ios_share, '', () async {
                 await Clipboard.setData(ClipboardData(text: '${x['body']}\n${x['image'] ?? ''}'.trim()));
                 if (context.mounted) toast(context, 'تم النسخ');
@@ -2002,13 +2058,20 @@ class _PostPageState extends State<PostPage> {
     }
   }
 
+  bool sending = false;
+
   Future<void> send() async {
+    final text = input.text.trim();
+    if (text.isEmpty || sending) return;
+    setState(() => sending = true);
     try {
-      await db.from('comments').insert({'post_id': widget.id, 'body': input.text.trim()});
-      input.clear();
+      await db.from('comments').insert({'post_id': widget.id, 'body': text});
+      if (mounted && input.text.trim() == text) input.clear();
       await load();
-    } catch (e) {
-      if (mounted) toast(context, '$e');
+    } catch (_) {
+      if (mounted) toast(context, 'لم يُرسل التعليق، حاول مجدداً');
+    } finally {
+      if (mounted) setState(() => sending = false);
     }
   }
 
@@ -2025,12 +2088,19 @@ class _PostPageState extends State<PostPage> {
                     title: nameOf(c['profiles']),
                     subtitle: Text(c['body']),
                     trailing: widget.admin || c['author'] == me
-                        ? IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () async {
-                              await db.from('comments').delete().eq('id', c['id']);
-                              load();
-                            })
+                        ? Busy(
+                            key: ValueKey(c['id']),
+                            action: () async {
+                              if (!await confirmDelete(context, 'سيُحذف هذا التعليق:\n«${c['body']}»')) return;
+                              try {
+                                await db.from('comments').delete().eq('id', c['id']);
+                                await load();
+                              } catch (_) {
+                                if (mounted) toast(context, 'تعذر الحذف');
+                              }
+                            },
+                            builder: (tap, busy) =>
+                                IconButton(icon: busy ? spinner : const Icon(Icons.close), onPressed: tap))
                         : null,
                   ),
                 Padding(
@@ -2040,7 +2110,7 @@ class _PostPageState extends State<PostPage> {
                     onSubmitted: (_) => send(),
                     decoration: InputDecoration(
                         hintText: 'اكتب تعليقاً',
-                        suffixIcon: IconButton(icon: const Icon(Icons.send), onPressed: send)),
+                        suffixIcon: IconButton(icon: sending ? spinner : const Icon(Icons.send), onPressed: sending ? null : send)),
                   ),
                 ),
               ]),
@@ -2079,13 +2149,17 @@ class _ReelCommentsState extends State<ReelComments> {
     }
   }
 
-  void send() {
+  bool sending = false;
+
+  Future<void> send() async {
     final text = input.text.trim();
-    if (text.isEmpty) return;
-    run(() async {
+    if (text.isEmpty || sending) return;
+    setState(() => sending = true);
+    await run(() async {
       await db.from('reel_comments').insert({'reel_id': widget.id, 'body': text});
-      input.clear();
+      if (mounted && input.text.trim() == text) input.clear();
     });
+    if (mounted) setState(() => sending = false);
   }
 
   @override
@@ -2102,9 +2176,14 @@ class _ReelCommentsState extends State<ReelComments> {
                     title: nameOf(c['profiles']),
                     subtitle: Text(c['body']),
                     trailing: widget.admin || c['author'] == me
-                        ? IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => run(() => db.from('reel_comments').delete().eq('id', c['id'])))
+                        ? Busy(
+                            key: ValueKey(c['id']),
+                            action: () async {
+                              if (!await confirmDelete(context, 'سيُحذف هذا التعليق:\n«${c['body']}»')) return;
+                              await run(() => db.from('reel_comments').delete().eq('id', c['id']));
+                            },
+                            builder: (tap, busy) =>
+                                IconButton(icon: busy ? spinner : const Icon(Icons.close), onPressed: tap))
                         : null,
                   ),
               ]),
@@ -2117,7 +2196,7 @@ class _ReelCommentsState extends State<ReelComments> {
                 onSubmitted: (_) => send(),
                 decoration: InputDecoration(
                     hintText: 'اكتب تعليقاً',
-                    suffixIcon: IconButton(icon: const Icon(Icons.send), onPressed: send)),
+                    suffixIcon: IconButton(icon: sending ? spinner : const Icon(Icons.send), onPressed: sending ? null : send)),
               ),
             ),
           ]),
