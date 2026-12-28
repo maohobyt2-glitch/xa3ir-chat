@@ -2002,6 +2002,18 @@ class _FirstFrameState extends State<FirstFrame> {
         );
 }
 
+class TopBar extends StatelessWidget {
+  const TopBar({super.key});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(8),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          const Logo(),
+          IconButton(tooltip: 'الإعدادات', icon: const Icon(Icons.settings), onPressed: () => go(context, const Settings())),
+        ]),
+      );
+}
+
 class Feed extends StatelessWidget {
   const Feed({super.key});
   @override
@@ -2009,21 +2021,12 @@ class Feed extends StatelessWidget {
         length: 2,
         child: SafeArea(
           child: Column(children: [
-            Padding(padding: EdgeInsets.all(8), child: Row(children: [SizedBox(width: 48), Expanded(child: Center(child: Logo())), SettingsButton()])),
+            TopBar(),
             TabBar(tabs: [Tab(text: 'من تتابعهم'), Tab(text: 'الكل')]),
             Expanded(child: TabBarView(children: [Timeline(), Posts()])),
           ]),
         ),
       );
-}
-
-class SettingsButton extends StatelessWidget {
-  const SettingsButton({super.key});
-  @override
-  Widget build(BuildContext context) => IconButton(
-      tooltip: 'الإعدادات',
-      icon: const Icon(Icons.settings),
-      onPressed: () => go(context, const Settings()));
 }
 
 class Timeline extends StatefulWidget {

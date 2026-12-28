@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -757,30 +757,18 @@ class Stories extends StatefulWidget {
 class _StoriesState extends State<Stories> {
   List<Map<String, dynamic>> people = [], stories = [], notes = [];
 
-  final player = AudioPlayer();
-
   @override
   void initState() {
     super.initState();
     run(() async {});
   }
 
+  final player = AudioPlayer();
+
   @override
   void dispose() {
     player.dispose();
     super.dispose();
-  }
-
-  Future<void> playNote(String url) async {
-    try {
-      if (player.state == PlayerState.playing) {
-        await player.stop();
-      } else {
-        await player.play(UrlSource(url));
-      }
-    } catch (e) {
-      if (mounted) toast(context, 'تعذر تشغيل الأغنية');
-    }
   }
 
   Future<void> run(Future<dynamic> Function() action) async {
@@ -811,13 +799,10 @@ class _StoriesState extends State<Stories> {
   Future<void> addNote() async {
     final body = await ask(context, 'النوت (60 حرفاً)', '');
     if (body == null || !mounted) return;
-    final track = await showModalBottomSheet<Map<String, String>>(
-        context: context, isScrollControlled: true, builder: (_) => const MusicPicker());
-    if (track == null) return;
-    var song = track.isEmpty ? '' : '${track['title']} · ${track['artist']}';
-    if (song.runes.length > 60) song = String.fromCharCodes(song.runes.take(60));
-    await run(() => db.rpc('set_note_music',
-        params: {'body': body, 'song': song, 'preview': track['preview'] ?? ''}));
+    final t = await Navigator.push<Map>(context, MaterialPageRoute(builder: (_) => const MusicPicker()));
+    var song = t == null ? '' : '${t['trackName']} - ${t['artistName']}';
+    if (song.length > 60) song = song.substring(0, 60);
+    await run(() => db.rpc('set_note', params: {'body': body, 'song': song, 'preview': t?['previewUrl'] ?? ''}));
   }
 
   Future<void> tap(Map<String, dynamic> p) async {
@@ -835,7 +820,7 @@ class _StoriesState extends State<Stories> {
     }
     if (list.isEmpty) return go(context, ViewProfile(p['id']));
     await Navigator.push(context, MaterialPageRoute(builder: (_) => StoryView(p, list)));
-    if (mounted) await run(() async {});
+    await run(() async {});
   }
 
   @override
@@ -850,8 +835,12 @@ class _StoriesState extends State<Stories> {
                 child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
                   for (final n in notes)
                     if (n['author'] == p['id'])
-                      GestureDetector(
-                        onTap: (n['preview'] ?? '') == '' ? null : () => playNote(n['preview']),
+                      InkWell(
+                        onTap: (n['preview'] ?? '') == ''
+                            ? null
+                            : () => player.state == PlayerState.playing
+                                ? player.stop()
+                                : player.play(UrlSource(n['preview'])),
                         child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(10)),
@@ -860,7 +849,8 @@ class _StoriesState extends State<Stories> {
                             textAlign: TextAlign.center,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 10)),
-                      )),
+                      ),
+                      ),
                   const SizedBox(height: 4),
                   Container(
                     padding: const EdgeInsets.all(3),
@@ -907,7 +897,7 @@ class _StoryViewState extends State<StoryView> {
       );
 }
 
-// منتقي الموسيقى: بحث ومقاطع معاينة من Apple
+// البحث عن أغنية مع معاينة 30 ثانية من فهرس iTunes
 class MusicPicker extends StatefulWidget {
   const MusicPicker({super.key});
   @override
@@ -916,19 +906,13 @@ class MusicPicker extends StatefulWidget {
 
 class _MusicPickerState extends State<MusicPicker> {
   final player = AudioPlayer();
-  List<Map<String, String>> tracks = [];
-  late List<Map<String, String>> saved = [
-    for (final s in (db.auth.currentUser?.userMetadata?['saved_songs'] as List? ?? []))
-      Map<String, String>.from(s as Map)
-  ];
-  int tab = 0, request = 0;
-  String query = '', playing = '';
-  bool loading = false, failed = false;
+  List tracks = [];
+  String? playing;
 
   @override
   void initState() {
     super.initState();
-    load();
+    search('top hits');
   }
 
   @override
@@ -937,144 +921,40 @@ class _MusicPickerState extends State<MusicPicker> {
     super.dispose();
   }
 
-  Future<void> load() async {
-    final id = ++request;
-    setState(() {
-      loading = true;
-      failed = false;
-    });
+  Future<void> search(String term) async {
+    if (term.trim().isEmpty) return;
     try {
-      final chart = query.isEmpty && tab == 1;
-      final url = chart
-          ? Uri.parse('https://itunes.apple.com/us/rss/topsongs/limit=50/json')
-          : Uri.https('itunes.apple.com', '/search', {
-              'term': query.isNotEmpty ? query : (saved.isNotEmpty ? saved.last['artist']! : 'arabic'),
-              'media': 'music',
-              'entity': 'song',
-              'limit': '50',
-            });
-      final r = await http.get(url).timeout(const Duration(seconds: 15));
-      final data = jsonDecode(utf8.decode(r.bodyBytes));
-      final List<Map<String, String>> found = chart
-          ? [
-              for (final x in data['feed']['entry'])
-                {
-                  'title': '${x['im:name']['label']}',
-                  'artist': '${x['im:artist']['label']}',
-                  'art': '${x['im:image'].last['label']}',
-                  'preview': [
-                    for (final l in x['link'])
-                      if ('${l['attributes']['type']}'.startsWith('audio')) '${l['attributes']['href']}'
-                  ].join(),
-                }
-            ]
-          : [
-              for (final x in data['results'])
-                {
-                  'title': '${x['trackName']}',
-                  'artist': '${x['artistName']}',
-                  'art': '${x['artworkUrl100']}',
-                  'preview': '${x['previewUrl'] ?? ''}',
-                }
-            ];
-      if (mounted && id == request) setState(() => tracks = found);
+      final r = await http.get(
+          Uri.https('itunes.apple.com', '/search', {'term': term, 'media': 'music', 'entity': 'song', 'limit': '40'}));
+      final found = jsonDecode(utf8.decode(r.bodyBytes))['results'] as List;
+      if (mounted) setState(() => tracks = found.where((t) => t['previewUrl'] != null).toList());
     } catch (e) {
-      if (mounted && id == request) setState(() => failed = true);
-    }
-    if (mounted && id == request) setState(() => loading = false);
-  }
-
-  Future<void> toggle(String url) async {
-    try {
-      final stop = playing == url;
-      await player.stop();
-      if (!stop) await player.play(UrlSource(url));
-      if (mounted) setState(() => playing = stop ? '' : url);
-    } catch (e) {
-      if (mounted) toast(context, 'تعذر تشغيل المقطع');
-    }
-  }
-
-  Future<void> save(Map<String, String> t) async {
-    setState(() {
-      final had = saved.any((s) => s['preview'] == t['preview']);
-      saved.removeWhere((s) => s['preview'] == t['preview']);
-      if (!had) saved.add(t);
-      if (saved.length > 20) saved.removeAt(0);
-    });
-    try {
-      await db.auth.updateUser(UserAttributes(data: {'saved_songs': saved}));
-    } catch (e) {
-      if (mounted) toast(context, 'تعذر الحفظ');
+      if (mounted) toast(context, '$e');
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final list = query.isEmpty && tab == 2 ? saved : tracks;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              decoration: const InputDecoration(hintText: 'بحث في الموسيقى', prefixIcon: Icon(Icons.search)),
-              textInputAction: TextInputAction.search,
-              onSubmitted: (v) {
-                query = v.trim();
-                load();
-              },
-            ),
-          ),
-          Wrap(spacing: 8, children: [
-            for (final (i, name) in ['قد تعجبك', 'الرائجة', 'المحفوظة'].indexed)
-              ChoiceChip(
-                  label: Text(name),
-                  selected: tab == i,
-                  onSelected: (_) {
-                    tab = i;
-                    query = '';
-                    load();
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+            title: TextField(
+                textInputAction: TextInputAction.search,
+                onSubmitted: search,
+                decoration: const InputDecoration(hintText: 'بحث في الموسيقى'))),
+        body: ListView(children: [
+          for (final t in tracks)
+            ListTile(
+              leading: Image.network(t['artworkUrl60'] ?? '', width: 48, errorBuilder: (_, __, ___) => const Icon(Icons.music_note)),
+              title: Text('${t['trackName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text('${t['artistName']}', maxLines: 1),
+              trailing: IconButton(
+                  icon: Icon(playing == t['previewUrl'] ? Icons.stop_circle : Icons.play_circle),
+                  onPressed: () {
+                    final url = t['previewUrl'] as String;
+                    playing == url ? player.stop() : player.play(UrlSource(url));
+                    setState(() => playing = playing == url ? null : url);
                   }),
-          ]),
-          TextButton(onPressed: () => Navigator.pop(context, <String, String>{}), child: const Text('نشر بدون أغنية')),
-          Expanded(
-            child: loading
-                ? const Center(child: CircularProgressIndicator())
-                : failed && !(query.isEmpty && tab == 2)
-                    ? Center(child: TextButton(onPressed: load, child: const Text('تعذر التحميل، أعد المحاولة')))
-                    : list.isEmpty
-                        ? const Center(child: Text('لا توجد أغان'))
-                        : ListView.builder(
-                            itemCount: list.length,
-                            itemBuilder: (_, i) {
-                              final t = list[i];
-                              return ListTile(
-                                leading: Image.network(t['art']!, width: 44, height: 44,
-                                    errorBuilder: (_, __, ___) => const Icon(Icons.music_note)),
-                                title: Text(t['title']!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                subtitle: Text(t['artist']!, maxLines: 1),
-                                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                                  if (t['preview'] != '')
-                                    IconButton(
-                                        icon: Icon(playing == t['preview'] ? Icons.stop : Icons.play_arrow),
-                                        onPressed: () => toggle(t['preview']!)),
-                                  IconButton(
-                                      icon: Icon(saved.any((s) => s['preview'] == t['preview'])
-                                          ? Icons.bookmark
-                                          : Icons.bookmark_border),
-                                      onPressed: () => save(t)),
-                                ]),
-                                onTap: () => Navigator.pop(context, t),
-                              );
-                            },
-                          ),
-          ),
-          const Text('المقاطع مقدمة من Apple Music', style: TextStyle(fontSize: 10)),
+              onTap: () => Navigator.pop(context, t as Map),
+            ),
         ]),
-      ),
-    );
-  }
+      );
 }
