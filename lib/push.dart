@@ -47,6 +47,8 @@ Future<void> initPush() async {
     if (!await Permission.ignoreBatteryOptimizations.isGranted) {
       await Permission.ignoreBatteryOptimizations.request();
     }
+    // أندرويد 14 فما فوق: إذن إظهار شاشة المكالمة (يفتح الإعدادات فقط إن لم يكن ممنوحاً)
+    await FlutterCallkitIncoming.requestFullIntentPermission();
     final token = await FirebaseMessaging.instance.getToken();
     if (token != null) await _save(token);
   } catch (_) {}
