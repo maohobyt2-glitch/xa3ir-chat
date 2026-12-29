@@ -1,3 +1,4 @@
+import 'i18n.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -44,10 +45,10 @@ class _CallPageState extends State<CallPage> {
     super.initState();
     _busy = true;
     if (widget.incoming == null) {
-      label = 'جارٍ الاتصال...';
+      label = tr('جارٍ الاتصال...');
       start();
     } else {
-      label = 'مكالمة واردة';
+      label = tr('مكالمة واردة');
       id = widget.incoming!['id'];
       watch();
     }
@@ -68,8 +69,8 @@ class _CallPageState extends State<CallPage> {
     }
     pc!.onConnectionState = (s) {
       if (!mounted) return;
-      if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) setState(() => label = 'متصل');
-      if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed) setState(() => label = 'تعذر الاتصال بين الشبكتين');
+      if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) setState(() => label = tr('متصل'));
+      if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed) setState(() => label = tr('تعذر الاتصال بين الشبكتين'));
     };
   }
 
@@ -99,7 +100,7 @@ class _CallPageState extends State<CallPage> {
   Future<void> accept() async {
     setState(() {
       answered = true;
-      label = 'جارٍ الربط...';
+      label = tr('جارٍ الربط...');
     });
     try {
       await setup();
@@ -127,7 +128,7 @@ class _CallPageState extends State<CallPage> {
 
   void fail(Object e) {
     if (!mounted) return;
-    toast(context, 'تعذرت المكالمة: $e');
+    toast(context, tr('تعذرت المكالمة: {0}', [e]));
     end();
   }
 

@@ -1,3 +1,4 @@
+import 'i18n.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -14,7 +15,7 @@ class NotebookIcon extends StatelessWidget {
   Widget build(BuildContext context) => GestureDetector(
         onTap: () => showDialog(context: context, builder: (_) => const _Cover()),
         child: Tooltip(
-          message: 'المذكرة السوداء',
+          message: tr('المذكرة السوداء'),
           child: Container(
           width: 14,
           height: 18,
@@ -51,7 +52,7 @@ class _Cover extends StatelessWidget {
                   child: FittedBox(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 40),
-                      child: Text('المذكرة السوداء',
+                      child: Text(tr('المذكرة السوداء'),
                           style: GoogleFonts.arefRuqaa(fontSize: 44, color: Colors.white)),
                     ),
                   ),

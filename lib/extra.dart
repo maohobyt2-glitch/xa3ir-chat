@@ -1,3 +1,4 @@
+import 'i18n.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
@@ -66,7 +67,7 @@ class _WatchState extends State<Watch> {
       });
       if (first) seen(0);
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -85,7 +86,7 @@ class _WatchState extends State<Watch> {
       await action();
       await load();
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -93,43 +94,43 @@ class _WatchState extends State<Watch> {
     final picked = await FilePicker.platform.pickFiles(type: FileType.video);
     final path = picked?.files.single.path;
     if (path == null || !mounted) return;
-    final title = await ask(context, 'عنوان المقطع', '');
+    final title = await ask(context, tr('عنوان المقطع'), '');
     if (title == null || !mounted) return;
     setState(() => busy = true);
     await run(() async {
-      if (title.length > 100) throw 'العنوان حتى 100 حرف';
-      if (await File(path).length() > 15 * 1024 * 1024) throw 'الحد الأقصى 15 ميغابايت';
+      if (title.length > 100) throw tr('العنوان حتى 100 حرف');
+      if (await File(path).length() > 15 * 1024 * 1024) throw tr('الحد الأقصى 15 ميغابايت');
       final check = VideoPlayerController.file(File(path));
       await check.initialize();
       final length = check.value.duration;
       await check.dispose();
-      if (length > const Duration(seconds: 60)) throw 'الحد الأقصى دقيقة واحدة';
+      if (length > const Duration(seconds: 60)) throw tr('الحد الأقصى دقيقة واحدة');
       final signed = (await db.functions.invoke('sign')).data as Map;
       final request = http.MultipartRequest('POST', Uri.parse(signed['url']))
         ..fields.addAll(Map<String, String>.from(signed['fields']))
         ..files.add(await http.MultipartFile.fromPath('file', path));
       final response = await http.Response.fromStream(await request.send());
-      if (response.statusCode != 200) throw 'تعذر الرفع';
+      if (response.statusCode != 200) throw tr('تعذر الرفع');
       final row = await db
           .from('reels')
           .insert({'url': jsonDecode(response.body)['secure_url'], 'title': title})
           .select('id')
           .single();
-      if (mounted) toast(context, 'جارٍ فحص المقطع...');
+      if (mounted) toast(context, tr('جارٍ فحص المقطع...'));
       await db.functions.invoke('moderate', body: {'id': row['id']});
     });
     if (mounted) setState(() => busy = false);
   }
 
   Future<void> share(Map<String, dynamic> r) => run(() async {
-        final f = await db.from('follows').select().or('follower.eq.$me,followed.eq.$me');
+        final f = await db.from('follows').select().or('follower.eq.${me},followed.eq.${me}');
         final mine = {for (final x in f) if (x['follower'] == me) x['followed']};
         final ids = [for (final x in f) if (x['followed'] == me && mine.contains(x['follower'])) x['follower']];
         final friends = await db.from('profiles').select('id,name').inFilter('id', ids);
         if (!mounted) return;
         final to = await choose(context, {
-          'copy': '🔗 نسخ الرابط',
-          for (final p in friends.take(8)) p['id']: 'إرسال إلى ${p['name']}',
+          'copy': tr('🔗 نسخ الرابط'),
+          for (final p in friends.take(8)) p['id']: tr('إرسال إلى {0}', [p['name']]),
         });
         if (to == null) return;
         if (to == 'copy') {
@@ -137,7 +138,7 @@ class _WatchState extends State<Watch> {
         } else {
           await db.from('messages').insert({'receiver': to, 'body': '🎬 ${r['title']}\n${r['url']}'});
         }
-        if (mounted) toast(context, 'تم');
+        if (mounted) toast(context, tr('تم'));
       });
 
   Widget act(IconData icon, String label, VoidCallback? tap, [Color color = Colors.white]) => Column(children: [
@@ -167,7 +168,7 @@ class _WatchState extends State<Watch> {
             if (list == null)
               const Center(child: CircularProgressIndicator())
             else if (list.isEmpty)
-              const Center(child: Text('لا توجد ريلز'))
+              Center(child: Text(tr('لا توجد ريلز')))
             else
               PageView(
                 controller: pages,
@@ -197,7 +198,7 @@ class _WatchState extends State<Watch> {
                   if (r['title'] != '')
                     Text(r['title'], maxLines: 3, style: const TextStyle(shadows: [Shadow(blurRadius: 8)])),
                   Text('👁 ${r['views_count'] ?? 0}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                  if (r['status'] != 'ok') Text(r['status'] == 'pending' ? 'قيد المراجعة' : 'مرفوض'),
+                  if (r['status'] != 'ok') Text(r['status'] == 'pending' ? tr('قيد المراجعة') : tr('مرفوض')),
                 ]),
               ),
             Positioned(
@@ -241,8 +242,8 @@ class _WatchState extends State<Watch> {
                     Busy(
                         key: ValueKey('del-${r['id']}'),
                         action: () async {
-                          final name = r['title'] == '' ? 'هذا المقطع' : 'المقطع «${r['title']}»';
-                          if (!await confirmDelete(context, 'سيُحذف $name من الريلز مع تعليقاته وإعجاباته.')) return;
+                          final name = r['title'] == '' ? tr('هذا المقطع') : tr('المقطع «{0}»', [r['title']]);
+                          if (!await confirmDelete(context, tr('سيُحذف {0} من الريلز مع تعليقاته وإعجاباته.', [name]))) return;
                           await run(() => db.from('reels').delete().eq('id', r['id']));
                         },
                         builder: (tap, busy) => act(Icons.delete, '', tap)),
@@ -354,7 +355,7 @@ class History extends StatelessWidget {
   const History({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('سجل المشاهدة')),
+        appBar: AppBar(title: Text(tr('سجل المشاهدة'))),
         body: FutureBuilder(
           future: db.from('reel_views').select('seen_at, reels(url,title)').order('seen_at').limit(50),
           builder: (_, s) => !s.hasData
@@ -364,7 +365,7 @@ class History extends StatelessWidget {
                     if (v['reels'] != null)
                       ListTile(
                         leading: const Icon(Icons.play_circle),
-                        title: Text(v['reels']['title'] == '' ? 'مقطع' : v['reels']['title']),
+                        title: Text(v['reels']['title'] == '' ? tr('مقطع') : v['reels']['title']),
                         subtitle: Text(when(DateTime.parse(v['seen_at']).toLocal())),
                         onTap: () => go(context, Watch(open: v['reels']['url'])),
                       ),
@@ -375,7 +376,7 @@ class History extends StatelessWidget {
 
 // الرسائل المؤجلة
 Future<void> writeLetter(BuildContext context, String to) async {
-  final body = await ask(context, 'رسالتك المؤجلة', '');
+  final body = await ask(context, tr('رسالتك المؤجلة'), '');
   if (body == null || body.isEmpty || !context.mounted) return;
   final now = DateTime.now();
   final day = await showDatePicker(
@@ -386,9 +387,9 @@ Future<void> writeLetter(BuildContext context, String to) async {
   if (day == null) return;
   try {
     await db.from('letters').insert({'receiver': to, 'body': body, 'open_at': day.toUtc().toIso8601String()});
-    if (context.mounted) toast(context, 'ستُفتح في ${when(day)}');
+    if (context.mounted) toast(context, tr('ستُفتح في {0}', [when(day)]));
   } catch (e) {
-    if (context.mounted) toast(context, '$e');
+    if (context.mounted) toast(context, '${e}');
   }
 }
 
@@ -396,7 +397,7 @@ class Letters extends StatelessWidget {
   const Letters({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('الرسائل المؤجلة')),
+        appBar: AppBar(title: Text(tr('الرسائل المؤجلة'))),
         body: FutureBuilder(
           future: db.rpc('my_letters'),
           builder: (_, s) => !s.hasData
@@ -405,9 +406,9 @@ class Letters extends StatelessWidget {
                   for (final l in s.data as List)
                     ListTile(
                       leading: Icon(l['body'] == null ? Icons.lock_clock : Icons.drafts),
-                      title: Text('${l['mine'] ? 'إلى' : 'من'} ${l['who']}'),
+                      title: Text('${l['mine'] ? tr('إلى') : tr('من')} ${l['who']}'),
                       subtitle: Text(
-                          '${l['body'] ?? 'مقفلة'}\nتُفتح: ${when(DateTime.parse(l['open_at']).toLocal())}'),
+                          tr('{0}\nتُفتح: {1}', [l['body'] ?? tr('مقفلة'), when(DateTime.parse(l['open_at']).toLocal())])),
                     ),
                 ]),
         ),
@@ -452,13 +453,13 @@ class _DoorState extends State<Door> {
                 padding: const EdgeInsets.all(24),
                 child: Column(children: [
                   const Icon(Icons.block, size: 72, color: Colors.red),
-                  Text(p == null ? 'تعذر الاتصال' : 'تم حظر حسابك',
+                  Text(p == null ? tr('تعذر الاتصال') : tr('تم حظر حسابك'),
                       style: Theme.of(context).textTheme.headlineSmall),
                   if (p != null)
-                    Text(until == null ? 'المدة: إلى الأبد' : 'ينتهي: ${when(DateTime.parse(until).toLocal())}'),
+                    Text(until == null ? tr('المدة: إلى الأبد') : tr('ينتهي: {0}', [when(DateTime.parse(until).toLocal())])),
                   const SizedBox(height: 24),
                   if (p != null && p['appeal'] == null) ...[
-                    const Text('لك طعن واحد فقط'),
+                    Text(tr('لك طعن واحد فقط')),
                     TextField(controller: text, maxLength: 500, maxLines: 3),
                     Busy(
                         action: () async {
@@ -467,16 +468,16 @@ class _DoorState extends State<Door> {
                             await db.from('appeals').insert({'body': text.text.trim()});
                             reload();
                           } catch (_) {
-                            if (context.mounted) toast(context, 'تعذر تقديم الطعن، حاول مجدداً');
+                            if (context.mounted) toast(context, tr('تعذر تقديم الطعن، حاول مجدداً'));
                           }
                         },
                         builder: (tap, busy) =>
-                            FilledButton(onPressed: tap, child: busy ? spinner : const Text('تقديم طعن'))),
+                            FilledButton(onPressed: tap, child: busy ? spinner : Text(tr('تقديم طعن')))),
                   ],
                   if (p?['appeal'] != null)
-                    Text(p!['appeal']['rejected'] == true ? 'رُفض طعنك' : 'طعنك قيد المراجعة'),
-                  OutlinedButton(onPressed: reload, child: const Text('تحديث')),
-                  TextButton(onPressed: () => db.auth.signOut(), child: const Text('الدخول بحساب آخر')),
+                    Text(p!['appeal']['rejected'] == true ? tr('رُفض طعنك') : tr('طعنك قيد المراجعة')),
+                  OutlinedButton(onPressed: reload, child: Text(tr('تحديث'))),
+                  TextButton(onPressed: () => db.auth.signOut(), child: Text(tr('الدخول بحساب آخر'))),
                 ]),
               ),
             ),
@@ -506,13 +507,13 @@ class _PleasState extends State<Pleas> {
         });
       }
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('الطعون')),
+        appBar: AppBar(title: Text(tr('الطعون'))),
         body: FutureBuilder(
           future: list,
           builder: (_, s) => !s.hasData
@@ -559,7 +560,7 @@ class _ReelSearchState extends State<ReelSearch> {
         appBar: AppBar(
             title: TextField(
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'ابحث بالعنوان أو صاحب المقطع'),
+          decoration: InputDecoration(hintText: tr('ابحث بالعنوان أو صاحب المقطع')),
           onChanged: (v) => setState(() => q = v.trim().toLowerCase()),
         )),
         body: FutureBuilder(
@@ -573,7 +574,7 @@ class _ReelSearchState extends State<ReelSearch> {
                     .toLowerCase()
                     .contains(q))
                 .toList();
-            if (found.isEmpty) return const Center(child: Text('لا توجد نتائج'));
+            if (found.isEmpty) return Center(child: Text(tr('لا توجد نتائج')));
             return GridView.count(crossAxisCount: 3, childAspectRatio: 0.6, mainAxisSpacing: 2, crossAxisSpacing: 2, children: [
               for (final r in found)
                 InkWell(
@@ -632,7 +633,7 @@ class _BuyBadgeState extends State<BuyBadge> {
         });
       }
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -642,59 +643,59 @@ class _BuyBadgeState extends State<BuyBadge> {
     await run(() => db.from('payment_info').update({key: key == 'wallet' ? v : int.parse(v)}).eq('id', 1));
   }
 
-  String state(String s) => s == 'ok' ? 'تم التفعيل ✅' : s == 'no' ? 'مرفوض' : 'قيد التحقق';
+  String state(String s) => s == 'ok' ? tr('تم التفعيل ✅') : s == 'no' ? tr('مرفوض') : tr('قيد التحقق');
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('شراء التوثيق')),
+        appBar: AppBar(title: Text(tr('شراء التوثيق'))),
         body: info == null
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.all(16), children: [
                 if (until != null && until!.isAfter(DateTime.now()))
-                  Text('توثيقك سارٍ حتى: ${when(until!)}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                const Text('لا تجديد تلقائي ولا خصم متكرر، فلا يوجد ما تلغيه.'),
-                TextButton(onPressed: () => go(context, const Terms()), child: const Text('الشروط وسياسة الاسترجاع')),
+                  Text(tr('توثيقك سارٍ حتى: {0}', [when(until!)]), style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(tr('لا تجديد تلقائي ولا خصم متكرر، فلا يوجد ما تلغيه.')),
+                TextButton(onPressed: () => go(context, const Terms()), child: Text(tr('الشروط وسياسة الاسترجاع'))),
                 CheckboxListTile(
                     value: agreed,
                     onChanged: (v) => setState(() => agreed = v == true),
-                    title: const Text('قرأت الشروط وأوافق عليها')),
+                    title: Text(tr('قرأت الشروط وأوافق عليها'))),
                 SegmentedButton<String>(
                   segments: [
-                    ButtonSegment(value: 'blue', label: Text('أزرق ${info!['blue_price']}\$')),
-                    ButtonSegment(value: 'pink', label: Text('وردي ${info!['pink_price']}\$')),
+                    ButtonSegment(value: 'blue', label: Text(tr('أزرق {0}\$', [info!['blue_price']]))),
+                    ButtonSegment(value: 'pink', label: Text(tr('وردي {0}\$', [info!['pink_price']]))),
                   ],
                   selected: {kind},
                   onSelectionChanged: (v) => setState(() => kind = v.first),
                 ),
                 const SizedBox(height: 16),
-                const Text('1. حوّل المبلغ إلى:'),
+                Text(tr('1. حوّل المبلغ إلى:')),
                 Row(children: [
                   Expanded(child: SelectableText(info!['wallet'], textDirection: TextDirection.ltr)),
                   IconButton(
                       icon: const Icon(Icons.copy),
                       onPressed: () => Clipboard.setData(ClipboardData(text: info!['wallet']))),
                 ]),
-                const Text('2. اكتب رقم العملية من الوصل:'),
+                Text(tr('2. اكتب رقم العملية من الوصل:')),
                 TextField(controller: ref, maxLength: 60),
                 Busy(
                     action: () => run(() async {
-                          if (!agreed) throw 'وافق على الشروط أولاً';
+                          if (!agreed) throw tr('وافق على الشروط أولاً');
                           await db.from('badge_orders').insert({'kind': kind, 'ref': ref.text.trim()});
                           ref.clear();
                         }),
                     builder: (tap, busy) =>
-                        FilledButton(onPressed: tap, child: busy ? spinner : const Text('إرسال الطلب'))),
-                const Text('يُفعَّل التوثيق لمدة 30 يوماً بعد التأكد من وصول المبلغ.'),
+                        FilledButton(onPressed: tap, child: busy ? spinner : Text(tr('إرسال الطلب')))),
+                Text(tr('يُفعَّل التوثيق لمدة 30 يوماً بعد التأكد من وصول المبلغ.')),
                 if (owner) ...[
                   const Divider(),
-                  TextButton(onPressed: () => edit('wallet', 'رقم المحفظة'), child: const Text('تعديل المحفظة')),
-                  TextButton(onPressed: () => edit('blue_price', 'سعر الأزرق'), child: const Text('سعر الأزرق')),
-                  TextButton(onPressed: () => edit('pink_price', 'سعر الوردي'), child: const Text('سعر الوردي')),
+                  TextButton(onPressed: () => edit('wallet', tr('رقم المحفظة')), child: Text(tr('تعديل المحفظة'))),
+                  TextButton(onPressed: () => edit('blue_price', tr('سعر الأزرق')), child: Text(tr('سعر الأزرق'))),
+                  TextButton(onPressed: () => edit('pink_price', tr('سعر الوردي')), child: Text(tr('سعر الوردي'))),
                 ],
                 const Divider(),
                 for (final o in orders)
                   ListTile(
-                    title: Text('@${o['profiles']['username']} · ${o['kind'] == 'pink' ? 'وردي' : 'أزرق'}'),
+                    title: Text('@${o['profiles']['username']} · ${o['kind'] == 'pink' ? tr('وردي') : tr('أزرق')}'),
                     subtitle: Text('${o['ref']}\n${state(o['status'])}'),
                     trailing: owner && o['status'] == 'pending'
                         ? Row(mainAxisSize: MainAxisSize.min, children: [
@@ -716,15 +717,15 @@ class _BuyBadgeState extends State<BuyBadge> {
 class Terms extends StatelessWidget {
   const Terms({super.key});
   static const parts = {
-    'الخدمة': 'التوثيق علامة بجانب اسمك لمدة 30 يوماً. تدفع بتحويل يدوي، ويُفعَّل بعد أن يتأكد المالك من وصول المبلغ.',
-    'التجديد والإلغاء': 'لا يوجد تجديد أو خصم تلقائي. ينتهي التوثيق في تاريخه ما لم تشترِ من جديد.',
-    'تغيير النوع': 'عند شراء نوع آخر تتحول أيامك المدفوعة المتبقية حسب فرق السعر، ثم تضاف 30 يوماً. الأيام المجانية لا تتحول.',
-    'الاسترجاع': 'يُرد المبلغ كاملاً إن رُفض طلبك أو لم يُفعَّل خلال 7 أيام من وصوله. بعد التفعيل لا استرجاع، إلا إن تعذرت الخدمة بسبب منا. للطلب راسل @xa3ir برقم العملية.',
-    'بياناتك بعد الانتهاء': 'تزول العلامة فقط. يبقى حسابك ورسائلك ومنشوراتك، ويُحتفظ بسجل طلبات الشراء للمحاسبة. لحذف حسابك راسل @xa3ir.',
+    tr('الخدمة'): tr('التوثيق علامة بجانب اسمك لمدة 30 يوماً. تدفع بتحويل يدوي، ويُفعَّل بعد أن يتأكد المالك من وصول المبلغ.'),
+    tr('التجديد والإلغاء'): tr('لا يوجد تجديد أو خصم تلقائي. ينتهي التوثيق في تاريخه ما لم تشترِ من جديد.'),
+    tr('تغيير النوع'): tr('عند شراء نوع آخر تتحول أيامك المدفوعة المتبقية حسب فرق السعر، ثم تضاف 30 يوماً. الأيام المجانية لا تتحول.'),
+    tr('الاسترجاع'): tr('يُرد المبلغ كاملاً إن رُفض طلبك أو لم يُفعَّل خلال 7 أيام من وصوله. بعد التفعيل لا استرجاع، إلا إن تعذرت الخدمة بسبب منا. للطلب راسل @xa3ir برقم العملية.'),
+    tr('بياناتك بعد الانتهاء'): tr('تزول العلامة فقط. يبقى حسابك ورسائلك ومنشوراتك، ويُحتفظ بسجل طلبات الشراء للمحاسبة. لحذف حسابك راسل @xa3ir.'),
   };
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('الشروط وسياسة الاسترجاع')),
+        appBar: AppBar(title: Text(tr('الشروط وسياسة الاسترجاع'))),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           for (final p in parts.entries) ListTile(title: Text(p.key), subtitle: Text(p.value)),
         ]),
@@ -760,25 +761,25 @@ class _ChannelsState extends State<Channels> {
         });
       }
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('القنوات')),
+        appBar: AppBar(title: Text(tr('القنوات'))),
         floatingActionButton: FloatingActionButton.extended(
             icon: const Icon(Icons.add),
-            label: const Text('قناة جديدة'),
+            label: Text(tr('قناة جديدة')),
             onPressed: () async {
-              final name = await ask(context, 'اسم القناة', '');
+              final name = await ask(context, tr('اسم القناة'), '');
               if (name != null && name.isNotEmpty) run(() => db.rpc('create_channel', params: {'title': name}));
             }),
         body: Column(children: [
           Padding(
             padding: const EdgeInsets.all(12),
             child: TextField(
-              decoration: const InputDecoration(hintText: 'ابحث عن قناة', prefixIcon: Icon(Icons.search)),
+              decoration: InputDecoration(hintText: tr('ابحث عن قناة'), prefixIcon: Icon(Icons.search)),
               onChanged: (v) => setState(() => q = v.toLowerCase()),
             ),
           ),
@@ -796,7 +797,7 @@ class _ChannelsState extends State<Channels> {
                         ? Busy(
                             key: ValueKey('del-${c['id']}'),
                             action: () async {
-                              if (!await confirmDelete(context, 'ستُحذف قناة «${c['name']}» مع كل رسائلها.')) return;
+                              if (!await confirmDelete(context, tr('ستُحذف قناة «{0}» مع كل رسائلها.', [c['name']]))) return;
                               await run(() => db.rpc('delete_channel', params: {'g': c['id']}));
                             },
                             builder: (tap, busy) =>
@@ -806,7 +807,7 @@ class _ChannelsState extends State<Channels> {
                             action: () => run(() => db.rpc('toggle_channel', params: {'g': c['id']})),
                             builder: (tap, busy) => FilledButton(
                                 onPressed: tap,
-                                child: busy ? spinner : Text(joined.contains(c['id']) ? 'مغادرة' : 'انضمام'))),
+                                child: busy ? spinner : Text(joined.contains(c['id']) ? tr('مغادرة') : tr('انضمام')))),
                   ),
             ]),
           ),
@@ -846,7 +847,7 @@ class _StoriesState extends State<Stories> {
         });
       }
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -856,12 +857,12 @@ class _StoriesState extends State<Stories> {
   }
 
   Future<void> addNote() async {
-    final body = await ask(context, 'النوت (60 حرفاً)', '');
+    final body = await ask(context, tr('النوت (60 حرفاً)'), '');
     if (body == null || !mounted) return;
     final t = await Navigator.push<Map>(context, MaterialPageRoute(builder: (_) => const MusicPicker()));
     if (!mounted) return;
     var text = body.trim();
-    if (text.isEmpty && t == null) return toast(context, 'اكتب نصاً أو اختر أغنية');
+    if (text.isEmpty && t == null) return toast(context, tr('اكتب نصاً أو اختر أغنية'));
     if (text.isEmpty) text = '🎵';
     if (text.length > 60) text = text.substring(0, 60);
     var song = t == null ? '' : '${t['trackName']} - ${t['artistName']}';
@@ -884,9 +885,9 @@ class _StoriesState extends State<Stories> {
     final list = [for (final s in stories) if (s['author'] == p['id']) s];
     if (mine) {
       final a = await choose(context, {
-        'story': '➕ إضافة ستوري',
-        'note': '🎵 كتابة نوت',
-        if (list.isNotEmpty) 'view': '👁 عرض قصتي',
+        'story': tr('➕ إضافة ستوري'),
+        'note': tr('🎵 كتابة نوت'),
+        if (list.isNotEmpty) 'view': tr('👁 عرض قصتي'),
       });
       if (!mounted || a == null) return;
       if (a == 'story') return addStory();
@@ -933,7 +934,7 @@ class _StoriesState extends State<Stories> {
                         gradient: stories.any((s) => s['author'] == p['id']) ? brand : null),
                     child: Avatar(p),
                   ),
-                  Text(p['id'] == me ? 'أنت' : p['name'], maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(p['id'] == me ? tr('أنت') : p['name'], maxLines: 1, overflow: TextOverflow.ellipsis),
                 ]),
               ),
             ),
@@ -990,7 +991,7 @@ class _NoteCardState extends State<NoteCard> {
     } catch (_) {
       if (!mounted) return;
       setState(() => playing = false);
-      toast(context, 'تعذر تشغيل المعاينة');
+      toast(context, tr('تعذر تشغيل المعاينة'));
     }
   }
 
@@ -999,12 +1000,12 @@ class _NoteCardState extends State<NoteCard> {
     if (text.isEmpty) return;
     try {
       await db.from('messages').insert(
-          {'receiver': widget.person['id'], 'body': '↩ رد على النوت «${widget.note['body']}»: $text'});
+          {'receiver': widget.person['id'], 'body': tr('↩ رد على النوت «{0}»: {1}', [widget.note['body'], text])});
       if (!mounted) return;
-      toast(context, 'أُرسلت الرسالة');
+      toast(context, tr('أُرسلت الرسالة'));
       Navigator.pop(context);
     } catch (_) {
-      if (mounted) toast(context, 'لم تُرسل الرسالة، حاول مجدداً');
+      if (mounted) toast(context, tr('لم تُرسل الرسالة، حاول مجدداً'));
     }
   }
 
@@ -1041,7 +1042,7 @@ class _NoteCardState extends State<NoteCard> {
                     onSubmitted: (_) => tap?.call(),
                     decoration: InputDecoration(
                         counterText: '',
-                        hintText: 'إرسال رسالة',
+                        hintText: tr('إرسال رسالة'),
                         suffixIcon: IconButton(icon: busy ? spinner : const Icon(Icons.send), onPressed: tap)),
                   )),
         ]),
@@ -1069,12 +1070,12 @@ class _StoryViewState extends State<StoryView> {
             Busy(
                 action: () async {
                   final id = widget.list[i]['id'];
-                  if (!await confirmDelete(context, 'ستُحذف هذه القصة المعروضة الآن.')) return;
+                  if (!await confirmDelete(context, tr('ستُحذف هذه القصة المعروضة الآن.'))) return;
                   try {
                     await db.from('stories').delete().eq('id', id);
                     if (context.mounted) Navigator.pop(context);
                   } catch (_) {
-                    if (context.mounted) toast(context, 'تعذر الحذف');
+                    if (context.mounted) toast(context, tr('تعذر الحذف'));
                   }
                 },
                 builder: (tap, busy) => IconButton(icon: busy ? spinner : const Icon(Icons.delete), onPressed: tap)),
@@ -1152,7 +1153,7 @@ class _MusicPickerState extends State<MusicPicker> {
               }
           });
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -1171,7 +1172,7 @@ class _MusicPickerState extends State<MusicPicker> {
       }
       await loadSaved();
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -1185,7 +1186,7 @@ class _MusicPickerState extends State<MusicPicker> {
       setState(() => playing = url);
       await player.play(UrlSource(await freshPreview(url)));
     } catch (_) {
-      if (mounted) toast(context, 'تعذر تشغيل المعاينة');
+      if (mounted) toast(context, tr('تعذر تشغيل المعاينة'));
     }
   }
 
@@ -1245,7 +1246,7 @@ class _MusicPickerState extends State<MusicPicker> {
         });
       }
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -1255,16 +1256,16 @@ class _MusicPickerState extends State<MusicPicker> {
             title: TextField(
                 textInputAction: TextInputAction.search,
                 onSubmitted: search,
-                decoration: const InputDecoration(hintText: 'بحث في الموسيقى')),
+                decoration: InputDecoration(hintText: tr('بحث في الموسيقى'))),
             actions: [
               IconButton(
-                  tooltip: 'الأغاني المحفوظة',
+                  tooltip: tr('الأغاني المحفوظة'),
                   icon: Icon(showSaved ? Icons.bookmarks : Icons.bookmarks_outlined),
                   onPressed: () => setState(() => showSaved = !showSaved)),
             ]),
         body: ListView(children: [
           if (showSaved && saved.isEmpty)
-            const Padding(padding: EdgeInsets.all(24), child: Text('لا توجد أغانٍ محفوظة', textAlign: TextAlign.center)),
+            Padding(padding: EdgeInsets.all(24), child: Text(tr('لا توجد أغانٍ محفوظة'), textAlign: TextAlign.center)),
           for (final t in showSaved ? saved.values.toList() : tracks)
             ListTile(
               leading: Image.network(t['artworkUrl60'] ?? '', width: 48, errorBuilder: (_, __, ___) => const Icon(Icons.music_note)),
@@ -1313,7 +1314,7 @@ class _ServersState extends State<Servers> {
         });
       }
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -1322,9 +1323,9 @@ class _ServersState extends State<Servers> {
         floatingActionButton: FloatingActionButton.extended(
             heroTag: 'server',
             icon: const Icon(Icons.add),
-            label: const Text('سيرفر'),
+            label: Text(tr('سيرفر')),
             onPressed: () async {
-              final name = await ask(context, 'اسم السيرفر', '');
+              final name = await ask(context, tr('اسم السيرفر'), '');
               if (name != null && name.isNotEmpty) run(() => db.rpc('create_server', params: {'title': name}));
             }),
         body: ListView(children: [
@@ -1346,7 +1347,7 @@ class _ServersState extends State<Servers> {
                       action: () => run(() => db.rpc('join_server', params: {'s': s['id']})),
                       builder: (tap, busy) => FilledButton(
                           onPressed: tap,
-                          child: busy ? spinner : Text(mine[s['id']] == null ? 'انضمام' : 'مغادرة'))),
+                          child: busy ? spinner : Text(mine[s['id']] == null ? tr('انضمام') : tr('مغادرة')))),
             ),
         ]),
       );
@@ -1382,7 +1383,7 @@ class _ServerPageState extends State<ServerPage> {
         });
       }
     } catch (e) {
-      if (mounted) toast(context, '$e');
+      if (mounted) toast(context, '${e}');
     }
   }
 
@@ -1390,16 +1391,16 @@ class _ServerPageState extends State<ServerPage> {
     final p = u['profiles'];
     if (!staff || p['id'] == me || u['role'] == 'owner') return go(context, ViewProfile(p['id']));
     final a = await choose(context, {
-      'view': 'عرض البروفايل',
-      if (widget.role == 'owner') 'role': u['role'] == 'admin' ? 'سحب رتبة المشرف' : 'ترقية إلى مشرف',
-      'title': 'رتبة مخصصة',
-      'kick': 'طرد من السيرفر',
+      'view': tr('عرض البروفايل'),
+      if (widget.role == 'owner') 'role': u['role'] == 'admin' ? tr('سحب رتبة المشرف') : tr('ترقية إلى مشرف'),
+      'title': tr('رتبة مخصصة'),
+      'kick': tr('طرد من السيرفر'),
     });
     if (!mounted || a == null) return;
     if (a == 'view') return go(context, ViewProfile(p['id']));
     final args = {'s': widget.server['id'], 'u': p['id']};
     if (a == 'title') {
-      final name = await ask(context, 'اسم الرتبة (فارغ للحذف)', u['title'] ?? '');
+      final name = await ask(context, tr('اسم الرتبة (فارغ للحذف)'), u['title'] ?? '');
       if (name != null) run(() => db.rpc('set_title', params: {...args, 't': name}));
       return;
     }
@@ -1415,12 +1416,12 @@ class _ServerPageState extends State<ServerPage> {
             Busy(
                 action: () async {
                   if (!await confirmDelete(
-                      context, 'سيُحذف سيرفر «${widget.server['name']}» نهائياً مع قنواته ورسائلها وعضوياته.')) return;
+                      context, tr('سيُحذف سيرفر «{0}» نهائياً مع قنواته ورسائلها وعضوياته.', [widget.server['name']]))) return;
                   try {
                     await db.from('servers').delete().eq('id', widget.server['id']);
                     if (context.mounted) Navigator.pop(context);
                   } catch (_) {
-                    if (context.mounted) toast(context, 'تعذر حذف السيرفر');
+                    if (context.mounted) toast(context, tr('تعذر حذف السيرفر'));
                   }
                 },
                 builder: (tap, busy) =>
@@ -1428,12 +1429,12 @@ class _ServerPageState extends State<ServerPage> {
         ]),
         body: ListView(children: [
           ListTile(
-            title: const Text('القنوات'),
+            title: Text(tr('القنوات')),
             trailing: staff
                 ? IconButton(
                     icon: const Icon(Icons.add),
                     onPressed: () async {
-                      final name = await ask(context, 'اسم القناة', '');
+                      final name = await ask(context, tr('اسم القناة'), '');
                       if (name != null && name.isNotEmpty) {
                         run(() => db.rpc('add_channel', params: {'s': widget.server['id'], 'title': name}));
                       }
@@ -1449,7 +1450,7 @@ class _ServerPageState extends State<ServerPage> {
                   ? Busy(
                       key: ValueKey('del-${c['id']}'),
                       action: () async {
-                        if (!await confirmDelete(context, 'ستُحذف قناة «${c['name']}» مع كل رسائلها.')) return;
+                        if (!await confirmDelete(context, tr('ستُحذف قناة «{0}» مع كل رسائلها.', [c['name']]))) return;
                         await run(() => db.rpc('delete_channel', params: {'g': c['id']}));
                       },
                       builder: (tap, busy) =>
@@ -1457,12 +1458,12 @@ class _ServerPageState extends State<ServerPage> {
                   : null,
             ),
           const Divider(),
-          ListTile(title: Text('الأعضاء (${members.length})')),
+          ListTile(title: Text(tr('الأعضاء ({0})', [members.length]))),
           for (final u in members)
             ListTile(
               leading: Avatar(u['profiles']),
               title: nameOf(u['profiles']),
-              subtitle: Text((u['role'] == 'owner' ? '👑 المالك' : u['role'] == 'admin' ? '🛡 مشرف' : 'عضو') +
+              subtitle: Text((u['role'] == 'owner' ? tr('👑 المالك') : u['role'] == 'admin' ? tr('🛡 مشرف') : tr('عضو')) +
                   (u['title'] == null || u['title'] == '' ? '' : ' · ${u['title']}')),
               onTap: () => manage(u),
             ),

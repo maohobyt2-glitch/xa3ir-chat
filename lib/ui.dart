@@ -1,20 +1,21 @@
+import 'i18n.dart';
 import 'package:flutter/material.dart';
 
 const spinner = SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
 
 /// تأكيد قبل أي حذف، مع ذكر ما سيُحذف
-Future<bool> confirmDelete(BuildContext context, String what, {String action = 'حذف'}) async {
+Future<bool> confirmDelete(BuildContext context, String what, {String? action}) async {
   final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-            title: const Text('تأكيد الحذف'),
+            title: Text(tr('تأكيد الحذف')),
             content: SingleChildScrollView(child: Text(what)),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+              TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('إلغاء'))),
               FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
                   onPressed: () => Navigator.pop(c, true),
-                  child: Text(action)),
+                  child: Text(action ?? tr('حذف'))),
             ],
           ));
   return ok == true;
