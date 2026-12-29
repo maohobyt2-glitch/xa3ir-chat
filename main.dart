@@ -83,7 +83,7 @@ Future<void> main() async {
       color: Theme.of(context).colorScheme.surfaceContainerLowest,
       child: Center(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: wide.value > 0 ? double.infinity : 720),
+          constraints: const BoxConstraints(),
           child: Directionality(
             textDirection: TextDirection.rtl,
             child: ValueListenableBuilder(
@@ -1632,42 +1632,69 @@ class _ShellState extends State<Shell> {
     });
   }
 
+  Future<void> pick(int i) async {
+    if (i != 2) {
+      setState(() => tab = i);
+      return;
+    }
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const Compose()));
+    if (mounted) setState(() => version++);
+  }
+
+  static const items = [
+    (Icon(Icons.chat_bubble_rounded), 'الرسائل'),
+    (Icon(Icons.search), 'البحث'),
+    (Icon(Icons.add_box, color: mint, size: 36), 'نشر'),
+    (Icon(Icons.home_rounded), 'الرئيسية'),
+    (Icon(Icons.account_circle), 'ملفي'),
+    (Icon(Icons.movie_rounded), 'ريلز'),
+  ];
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: KeyedSubtree(
-          key: ValueKey('$tab-$version'),
-          child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Feed(), ViewProfile(me), const Watch()][tab],
-        ),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(26),
-              child: NavigationBar(
-          backgroundColor: panel,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-          selectedIndex: tab,
-          onDestinationSelected: (i) async {
-            if (i != 2) {
-              setState(() => tab = i);
-              return;
-            }
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => const Compose()));
-            if (mounted) setState(() => version++);
-          },
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.chat_bubble_rounded), label: 'الرسائل'),
-            NavigationDestination(icon: Icon(Icons.search), label: 'البحث'),
-            NavigationDestination(icon: Icon(Icons.add_box, color: mint, size: 36), label: 'نشر'),
-            NavigationDestination(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
-            NavigationDestination(icon: Icon(Icons.account_circle), label: 'ملفي'),
-            NavigationDestination(icon: Icon(Icons.movie_rounded), label: 'ريلز'),
-          ],
-        ),
+  Widget build(BuildContext context) {
+    final page = KeyedSubtree(
+      key: ValueKey('$tab-$version'),
+      child: [const Messages(), const People(title: 'البحث'), const SizedBox(), const Feed(), ViewProfile(me), const Watch()][tab],
+    );
+    // الشاشة العريضة (الحاسوب): القائمة على الجانب والمحتوى بعرض مريح في الوسط
+    if (MediaQuery.of(context).size.width >= 800) {
+      return Scaffold(
+        body: Row(children: [
+          NavigationRail(
+            backgroundColor: panel,
+            groupAlignment: 0,
+            labelType: NavigationRailLabelType.all,
+            selectedIndex: tab,
+            onDestinationSelected: pick,
+            destinations: [for (final d in items) NavigationRailDestination(icon: d.$1, label: Text(d.$2))],
+          ),
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: page),
+            ),
+          ),
+        ]),
+      );
+    }
+    return Scaffold(
+      body: page,
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(26),
+            child: NavigationBar(
+              backgroundColor: panel,
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+              selectedIndex: tab,
+              onDestinationSelected: pick,
+              destinations: [for (final d in items) NavigationDestination(icon: d.$1, label: d.$2)],
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 // البحث، وقوائم المتابعين
@@ -2361,4 +2388,3 @@ class _TimelineState extends State<Timeline> {
     );
   }
 }
-
