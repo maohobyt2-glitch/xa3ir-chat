@@ -1648,13 +1648,13 @@ class _ShellState extends State<Shell> {
     if (mounted) setState(() => version++);
   }
 
-  static const items = [
-    (Icon(Icons.chat_bubble_rounded), tr('الرسائل')),
-    (Icon(Icons.search), tr('البحث')),
-    (Icon(Icons.add_box, color: mint, size: 36), tr('نشر')),
-    (Icon(Icons.home_rounded), tr('الرئيسية')),
-    (Icon(Icons.account_circle), tr('ملفي')),
-    (Icon(Icons.movie_rounded), tr('ريلز')),
+  static List<(Icon, String)> get items => [
+    (const Icon(Icons.chat_bubble_rounded), tr('الرسائل')),
+    (const Icon(Icons.search), tr('البحث')),
+    (const Icon(Icons.add_box, color: mint, size: 36), tr('نشر')),
+    (const Icon(Icons.home_rounded), tr('الرئيسية')),
+    (const Icon(Icons.account_circle), tr('ملفي')),
+    (const Icon(Icons.movie_rounded), tr('ريلز')),
   ];
 
   @override
