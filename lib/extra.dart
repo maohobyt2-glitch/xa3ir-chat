@@ -589,7 +589,8 @@ class BuyBadge extends StatefulWidget {
 class _BuyBadgeState extends State<BuyBadge> {
   Map<String, dynamic>? info;
   List<Map<String, dynamic>> orders = [];
-  bool owner = false;
+  bool owner = false, agreed = false;
+  DateTime? until;
   String kind = 'blue';
   final ref = TextEditingController();
 
@@ -602,12 +603,13 @@ class _BuyBadgeState extends State<BuyBadge> {
   Future<void> run(Future<dynamic> Function() action) async {
     try {
       await action();
-      final mine = await db.from('profiles').select('is_owner').eq('id', me).single();
+      final mine = await db.from('profiles').select('is_owner, badge_until').eq('id', me).single();
       final i = await db.from('payment_info').select().single();
       final o = await db.from('badge_orders').select('*, profiles(name, username)').order('created_at').limit(50);
       if (mounted) {
         setState(() {
           owner = mine['is_owner'] == true;
+          until = DateTime.tryParse('${mine['badge_until']}')?.toLocal();
           info = i;
           orders = o;
         });
@@ -631,6 +633,14 @@ class _BuyBadgeState extends State<BuyBadge> {
         body: info == null
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.all(16), children: [
+                if (until != null && until!.isAfter(DateTime.now()))
+                  Text('توثيقك سارٍ حتى: ${when(until!)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                const Text('لا تجديد تلقائي ولا خصم متكرر، فلا يوجد ما تلغيه.'),
+                TextButton(onPressed: () => go(context, const Terms()), child: const Text('الشروط وسياسة الاسترجاع')),
+                CheckboxListTile(
+                    value: agreed,
+                    onChanged: (v) => setState(() => agreed = v == true),
+                    title: const Text('قرأت الشروط وأوافق عليها')),
                 SegmentedButton<String>(
                   segments: [
                     ButtonSegment(value: 'blue', label: Text('أزرق ${info!['blue_price']}\$')),
@@ -651,6 +661,7 @@ class _BuyBadgeState extends State<BuyBadge> {
                 TextField(controller: ref, maxLength: 60),
                 Busy(
                     action: () => run(() async {
+                          if (!agreed) throw 'وافق على الشروط أولاً';
                           await db.from('badge_orders').insert({'kind': kind, 'ref': ref.text.trim()});
                           ref.clear();
                         }),
@@ -682,6 +693,24 @@ class _BuyBadgeState extends State<BuyBadge> {
                         : null,
                   ),
               ]),
+      );
+}
+
+class Terms extends StatelessWidget {
+  const Terms({super.key});
+  static const parts = {
+    'الخدمة': 'التوثيق علامة بجانب اسمك لمدة 30 يوماً. تدفع بتحويل يدوي، ويُفعَّل بعد أن يتأكد المالك من وصول المبلغ.',
+    'التجديد والإلغاء': 'لا يوجد تجديد أو خصم تلقائي. ينتهي التوثيق في تاريخه ما لم تشترِ من جديد.',
+    'تغيير النوع': 'عند شراء نوع آخر تتحول أيامك المدفوعة المتبقية حسب فرق السعر، ثم تضاف 30 يوماً. الأيام المجانية لا تتحول.',
+    'الاسترجاع': 'يُرد المبلغ كاملاً إن رُفض طلبك أو لم يُفعَّل خلال 7 أيام من وصوله. بعد التفعيل لا استرجاع، إلا إن تعذرت الخدمة بسبب منا. للطلب راسل @xa3ir برقم العملية.',
+    'بياناتك بعد الانتهاء': 'تزول العلامة فقط. يبقى حسابك ورسائلك ومنشوراتك، ويُحتفظ بسجل طلبات الشراء للمحاسبة. لحذف حسابك راسل @xa3ir.',
+  };
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الشروط وسياسة الاسترجاع')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          for (final p in parts.entries) ListTile(title: Text(p.key), subtitle: Text(p.value)),
+        ]),
       );
 }
 
