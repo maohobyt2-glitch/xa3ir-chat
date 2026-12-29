@@ -1,0 +1,45 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p lib && if [ -f main.dart ]; then mv main.dart lib/; fi
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create --project-name xa3ir_chat --platforms=android .
+      - run: |
+          P=""
+          for n in INTERNET RECORD_AUDIO CAMERA MODIFY_AUDIO_SETTINGS ACCESS_NETWORK_STATE BLUETOOTH_CONNECT REQUEST_IGNORE_BATTERY_OPTIMIZATIONS; do
+            P="$P<uses-permission android:name=\"android.permission.$n\"/>"
+          done
+          sed -i "s|<application|$P<application|" android/app/src/main/AndroidManifest.xml
+          sed -i 's|android:label="[^"]*"|android:label="zone chat"|' android/app/src/main/AndroidManifest.xml
+      - run: printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
+      - run: for d in android/app/src/main/res/mipmap-*dpi; do cp icon.png "$d/ic_launcher.png"; done
+      # يمنع R8 من إتلاف كود شاشة المكالمة في نسخة الإصدار
+      - run: echo '-keep class com.hiennv.flutter_callkit_incoming.** { *; }' >> android/app/proguard-rules.pro
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p lib && if [ -f main.dart ]; then mv main.dart lib/; fi
+        shell: bash
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter create --project-name xa3ir_chat --platforms=windows .
+      - run: cp app_icon.ico windows/runner/resources/app_icon.ico
+        shell: bash
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: build/windows/x64/runner/Release/
