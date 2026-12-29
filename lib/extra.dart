@@ -172,11 +172,15 @@ class _WatchState extends State<Watch> {
               PageView(
                 controller: pages,
                 scrollDirection: Axis.vertical,
+                allowImplicitScrolling: true, // يحمّل المقطع التالي مسبقاً
                 onPageChanged: (i) {
                   setState(() => index = i);
                   seen(i);
                 },
-                children: [for (final x in list) Player(x['url'], key: ValueKey(x['id']))],
+                children: [
+                  for (var i = 0; i < list.length; i++)
+                    Player(list[i]['url'], active: i == index, key: ValueKey(list[i]['id']))
+                ],
               ),
             if (r != null)
               Positioned(
@@ -261,7 +265,8 @@ class _WatchState extends State<Watch> {
 
 class Player extends StatefulWidget {
   final String url;
-  const Player(this.url, {super.key});
+  final bool active; // المقطع الظاهر فقط يُشغَّل
+  const Player(this.url, {this.active = true, super.key});
   @override
   State<Player> createState() => _PlayerState();
 }
@@ -275,9 +280,21 @@ class _PlayerState extends State<Player> {
     video.initialize().then((_) {
       if (!mounted) return;
       video.setLooping(true);
-      video.play();
+      if (widget.active && (ModalRoute.of(context)?.isCurrent ?? true)) video.play();
       setState(() {});
     });
+  }
+
+  @override
+  void didUpdateWidget(Player old) {
+    super.didUpdateWidget(old);
+    if (widget.active == old.active) return;
+    if (widget.active) {
+      video.play();
+    } else {
+      video.pause();
+      video.seekTo(Duration.zero);
+    }
   }
 
   @override
