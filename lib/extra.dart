@@ -716,7 +716,7 @@ class _BuyBadgeState extends State<BuyBadge> {
 
 class Terms extends StatelessWidget {
   const Terms({super.key});
-  static const parts = {
+  static Map<String, String> get parts => {
     tr('الخدمة'): tr('التوثيق علامة بجانب اسمك لمدة 30 يوماً. تدفع بتحويل يدوي، ويُفعَّل بعد أن يتأكد المالك من وصول المبلغ.'),
     tr('التجديد والإلغاء'): tr('لا يوجد تجديد أو خصم تلقائي. ينتهي التوثيق في تاريخه ما لم تشترِ من جديد.'),
     tr('تغيير النوع'): tr('عند شراء نوع آخر تتحول أيامك المدفوعة المتبقية حسب فرق السعر، ثم تضاف 30 يوماً. الأيام المجانية لا تتحول.'),
