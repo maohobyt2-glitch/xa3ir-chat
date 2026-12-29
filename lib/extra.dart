@@ -868,7 +868,7 @@ class _StoriesState extends State<Stories> {
                   for (final n in notes)
                     if (n['author'] == p['id'])
                       InkWell(
-                        onTap: () => p['id'] == me ? tap(p) : openNote(p, n),
+                        onTap: () => openNote(p, n),
                         child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(10)),
@@ -909,6 +909,9 @@ class _NoteCardState extends State<NoteCard> {
   bool playing = false;
 
   String get url => widget.note['preview'] ?? '';
+  String get song => widget.note['song'] ?? '';
+  bool get canPlay => url != '' || song != '';
+  bool get mine => widget.person['id'] == me;
 
   @override
   void initState() {
@@ -916,7 +919,7 @@ class _NoteCardState extends State<NoteCard> {
     player.onPlayerComplete.listen((_) {
       if (mounted) setState(() => playing = false);
     });
-    if (url != '') toggle();
+    if (canPlay) toggle();
   }
 
   @override
@@ -934,7 +937,7 @@ class _NoteCardState extends State<NoteCard> {
         return;
       }
       playing = true;
-      final fresh = await freshPreview(url);
+      final fresh = url == '' ? await findPreview(song) : await freshPreview(url);
       if (!mounted || !playing) return;
       await player.play(UrlSource(fresh));
       if (mounted) setState(() {});
@@ -961,14 +964,13 @@ class _NoteCardState extends State<NoteCard> {
 
   @override
   Widget build(BuildContext context) {
-    final song = widget.note['song'] ?? '';
     return Dialog(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (song != '')
             TextButton.icon(
-                onPressed: url == '' ? null : toggle,
+                onPressed: toggle,
                 icon: Icon(playing ? Icons.stop_circle : Icons.play_circle),
                 label: Flexible(child: Text(song, textAlign: TextAlign.center))),
           Text(widget.note['body'], textAlign: TextAlign.center, style: const TextStyle(fontSize: 18)),
@@ -984,7 +986,8 @@ class _NoteCardState extends State<NoteCard> {
                 Text(widget.person['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
               ])),
           const SizedBox(height: 12),
-          Busy(
+          if (!mine)
+            Busy(
               action: reply,
               builder: (tap, busy) => TextField(
                     controller: input,
@@ -1042,6 +1045,24 @@ Future<String> freshPreview(String url) async {
   if (!url.startsWith('https://api.deezer.com/')) return url;
   final r = await http.get(Uri.parse(url));
   return jsonDecode(utf8.decode(r.bodyBytes))['preview'] as String;
+}
+
+// نوت بلا رابط صوت: نبحث عن الأغنية باسمها ونأخذ أول نتيجة
+Future<String> findPreview(String song) async {
+  final term = song.replaceAll(' - ', ' ');
+  try {
+    final r = await http.get(Uri.https('api.deezer.com', '/search', {'q': term, 'limit': '5'}));
+    for (final t in jsonDecode(utf8.decode(r.bodyBytes))['data'] as List) {
+      if ((t['preview'] ?? '') != '') return t['preview'] as String;
+    }
+  } catch (_) {
+    // نجرب iTunes
+  }
+  final r = await http.get(Uri.https('itunes.apple.com', '/search', {'term': term, 'media': 'music', 'limit': '5'}));
+  for (final t in jsonDecode(utf8.decode(r.bodyBytes))['results'] as List) {
+    if ((t['previewUrl'] ?? '') != '') return t['previewUrl'] as String;
+  }
+  throw Exception('not found');
 }
 
 class MusicPicker extends StatefulWidget {
