@@ -183,6 +183,13 @@ class _WatchState extends State<Watch> {
                     Player(list[i]['url'], active: i == index, key: ValueKey(list[i]['id']))
                 ],
               ),
+            if (widget.open == null)
+              PositionedDirectional(
+                top: MediaQuery.of(context).padding.top + 8,
+                end: 12,
+                child: IconButton.filledTonal(
+                    icon: const Icon(Icons.search), onPressed: () => go(context, const ReelSearch())),
+              ),
             if (r != null)
               Positioned(
                 left: 80,
@@ -249,7 +256,6 @@ class _WatchState extends State<Watch> {
                         builder: (tap, busy) => act(Icons.delete, '', tap)),
                 ],
                 if (widget.open == null) ...[
-                  act(Icons.search, '', () => go(context, const ReelSearch())),
                   act(Icons.history, '', () => go(context, const History())),
                   busy ? const CircularProgressIndicator() : act(Icons.video_call, '', () => upload(), mint),
                 ],
@@ -548,9 +554,27 @@ class ReelSearch extends StatefulWidget {
 
 class _ReelSearchState extends State<ReelSearch> {
   String q = '';
+  List<int>? ai; // نتائج البحث الذكي بالترتيب
+  bool busy = false;
+
+  Future<void> askAi() async {
+    if (q.isEmpty || busy) return;
+    final asked = q;
+    setState(() => busy = true);
+    try {
+      final r = await db.functions.invoke('find', body: {'q': asked});
+      final ids = [for (final x in r.data['ids'] as List) (x as num).toInt()];
+      if (mounted && asked == q) setState(() => ai = ids);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('تعذر البحث الذكي'))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   late final all = db
       .from('reels')
-      .select('url, title, profiles!reels_author_fkey(name, username)')
+      .select('id, url, title, profiles!reels_author_fkey(name, username)')
       .eq('status', 'ok')
       .order('created_at')
       .limit(200);
@@ -560,8 +584,17 @@ class _ReelSearchState extends State<ReelSearch> {
         appBar: AppBar(
             title: TextField(
           autofocus: true,
-          decoration: InputDecoration(hintText: tr('ابحث بالعنوان أو صاحب المقطع')),
-          onChanged: (v) => setState(() => q = v.trim().toLowerCase()),
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+              hintText: tr('صف المقطع الذي تبحث عنه'),
+              suffixIcon: busy
+                  ? const Padding(padding: EdgeInsets.all(12), child: spinner)
+                  : IconButton(icon: const Icon(Icons.auto_awesome), onPressed: askAi)),
+          onChanged: (v) => setState(() {
+            q = v.trim().toLowerCase();
+            ai = null;
+          }),
+          onSubmitted: (_) => askAi(),
         )),
         body: FutureBuilder(
           future: all,
@@ -569,11 +602,13 @@ class _ReelSearchState extends State<ReelSearch> {
             if (!s.hasData) {
               return Center(child: s.hasError ? Text('${s.error}') : const CircularProgressIndicator());
             }
-            final found = s.data!
-                .where((r) => '${r['title']} ${r['profiles']['name']} ${r['profiles']['username']}'
-                    .toLowerCase()
-                    .contains(q))
-                .toList();
+            final found = ai != null
+                ? [for (final id in ai!) ...s.data!.where((r) => r['id'] == id)]
+                : s.data!
+                    .where((r) => '${r['title']} ${r['profiles']['name']} ${r['profiles']['username']}'
+                        .toLowerCase()
+                        .contains(q))
+                    .toList();
             if (found.isEmpty) return Center(child: Text(tr('لا توجد نتائج')));
             return GridView.count(crossAxisCount: 3, childAspectRatio: 0.6, mainAxisSpacing: 2, crossAxisSpacing: 2, children: [
               for (final r in found)

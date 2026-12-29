@@ -36,6 +36,8 @@ class LanguagePicker extends StatelessWidget {
 }
 
 const _words = <String, List<String>>{
+  'صف المقطع الذي تبحث عنه': ['Describe the video you want', 'Décrivez la vidéo cherchée'],
+  'تعذر البحث الذكي': ['AI search failed', 'Échec de la recherche IA'],
   'اختر صورة (jpg, png, webp, gif) أصغر من 2 ميغابايت': ['Pick an image (jpg, png, webp, gif) under 2 MB', 'Image (jpg, png, webp, gif) de moins de 2 Mo'],
   'تعذر رفع الصورة': ['Image upload failed', 'Échec de l’envoi de l’image'],
   'اكتب بريداً، أو يوزر من 3 إلى 20 حرفاً لاتينياً أو رقماً أو _': ['Enter an email, or a username of 3-20 letters, digits or _', 'E-mail, ou pseudo de 3 à 20 lettres, chiffres ou _'],
