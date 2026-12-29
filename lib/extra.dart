@@ -784,14 +784,6 @@ class _StoriesState extends State<Stories> {
     run(() async {});
   }
 
-  final player = AudioPlayer();
-
-  @override
-  void dispose() {
-    player.dispose();
-    super.dispose();
-  }
-
   Future<void> run(Future<dynamic> Function() action) async {
     try {
       await action();
@@ -817,15 +809,6 @@ class _StoriesState extends State<Stories> {
     if (url != null) await run(() => db.from('stories').insert({'image': url}));
   }
 
-  // روابط Deezer تنتهي بعد دقائق، لذلك نجلب رابطاً جديداً عند كل تشغيل
-  Future<void> playNote(String url) async {
-    try {
-      await player.play(UrlSource(await freshPreview(url)));
-    } catch (_) {
-      if (mounted) toast(context, 'تعذر تشغيل المعاينة');
-    }
-  }
-
   Future<void> addNote() async {
     final body = await ask(context, 'النوت (60 حرفاً)', '');
     if (body == null || !mounted) return;
@@ -840,6 +823,16 @@ class _StoriesState extends State<Stories> {
     await run(() => db.rpc('set_note', params: {'body': text, 'song': song, 'preview': t?['save'] ?? t?['previewUrl'] ?? ''}));
   }
 
+  Map<String, dynamic>? noteOf(Map<String, dynamic> p) {
+    for (final n in notes) {
+      if (n['author'] == p['id']) return n;
+    }
+    return null;
+  }
+
+  Future<void> openNote(Map<String, dynamic> p, Map<String, dynamic> n) =>
+      showDialog(context: context, builder: (_) => NoteCard(p, n));
+
   Future<void> tap(Map<String, dynamic> p) async {
     final mine = p['id'] == me;
     final list = [for (final s in stories) if (s['author'] == p['id']) s];
@@ -853,7 +846,11 @@ class _StoriesState extends State<Stories> {
       if (a == 'story') return addStory();
       if (a == 'note') return addNote();
     }
-    if (list.isEmpty) return go(context, ViewProfile(p['id']));
+    if (list.isEmpty) {
+      final n = noteOf(p);
+      if (!mine && n != null) return openNote(p, n);
+      return go(context, ViewProfile(p['id']));
+    }
     await Navigator.push(context, MaterialPageRoute(builder: (_) => StoryView(p, list)));
     await run(() async {});
   }
@@ -871,11 +868,7 @@ class _StoriesState extends State<Stories> {
                   for (final n in notes)
                     if (n['author'] == p['id'])
                       InkWell(
-                        onTap: (n['preview'] ?? '') == ''
-                            ? null
-                            : () => player.state == PlayerState.playing
-                                ? player.stop()
-                                : playNote(n['preview']),
+                        onTap: () => p['id'] == me ? tap(p) : openNote(p, n),
                         child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(10)),
@@ -900,6 +893,112 @@ class _StoriesState extends State<Stories> {
             ),
         ]),
       );
+}
+
+// بطاقة النوت: الأغنية وصاحبها والرد برسالة
+class NoteCard extends StatefulWidget {
+  final Map<String, dynamic> person, note;
+  const NoteCard(this.person, this.note, {super.key});
+  @override
+  State<NoteCard> createState() => _NoteCardState();
+}
+
+class _NoteCardState extends State<NoteCard> {
+  final player = AudioPlayer();
+  final input = TextEditingController();
+  bool playing = false;
+
+  String get url => widget.note['preview'] ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+    player.onPlayerComplete.listen((_) {
+      if (mounted) setState(() => playing = false);
+    });
+    if (url != '') toggle();
+  }
+
+  @override
+  void dispose() {
+    player.dispose();
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> toggle() async {
+    try {
+      if (playing) {
+        setState(() => playing = false);
+        await player.stop();
+        return;
+      }
+      playing = true;
+      final fresh = await freshPreview(url);
+      if (!mounted || !playing) return;
+      await player.play(UrlSource(fresh));
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => playing = false);
+      toast(context, 'تعذر تشغيل المعاينة');
+    }
+  }
+
+  Future<void> reply() async {
+    final text = input.text.trim();
+    if (text.isEmpty) return;
+    try {
+      await db.from('messages').insert(
+          {'receiver': widget.person['id'], 'body': '↩ رد على النوت «${widget.note['body']}»: $text'});
+      if (!mounted) return;
+      toast(context, 'أُرسلت الرسالة');
+      Navigator.pop(context);
+    } catch (_) {
+      if (mounted) toast(context, 'لم تُرسل الرسالة، حاول مجدداً');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final song = widget.note['song'] ?? '';
+    return Dialog(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (song != '')
+            TextButton.icon(
+                onPressed: url == '' ? null : toggle,
+                icon: Icon(playing ? Icons.stop_circle : Icons.play_circle),
+                label: Flexible(child: Text(song, textAlign: TextAlign.center))),
+          Text(widget.note['body'], textAlign: TextAlign.center, style: const TextStyle(fontSize: 18)),
+          const SizedBox(height: 12),
+          InkWell(
+              onTap: () {
+                Navigator.pop(context);
+                go(context, ViewProfile(widget.person['id']));
+              },
+              child: Column(children: [
+                Transform.scale(scale: 1.6, child: Padding(padding: const EdgeInsets.all(12), child: Avatar(widget.person))),
+                const SizedBox(height: 8),
+                Text(widget.person['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
+              ])),
+          const SizedBox(height: 12),
+          Busy(
+              action: reply,
+              builder: (tap, busy) => TextField(
+                    controller: input,
+                    maxLength: 500,
+                    onSubmitted: (_) => tap?.call(),
+                    decoration: InputDecoration(
+                        counterText: '',
+                        hintText: 'إرسال رسالة',
+                        suffixIcon: IconButton(icon: busy ? spinner : const Icon(Icons.send), onPressed: tap)),
+                  )),
+        ]),
+      ),
+    );
+  }
 }
 
 class StoryView extends StatefulWidget {
