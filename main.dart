@@ -112,11 +112,13 @@ Future<void> main() async {
 void toast(BuildContext c, String text) =>
     ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(text)));
 
-Future<String?> pickAndUpload(BuildContext context) async {
+Future<String?> pickAndUpload(BuildContext context, {bool gif = false}) async {
   try {
     XFile? f;
-    if (Platform.isWindows) {
-      final r = await FilePicker.platform.pickFiles(type: FileType.image);
+    // GIF يُختار كملف حتى لا يضغطه الهاتف فيفقد الحركة
+    if (Platform.isWindows || gif) {
+      final r = await FilePicker.platform.pickFiles(
+          type: gif ? FileType.custom : FileType.image, allowedExtensions: gif ? ['gif'] : null);
       if (r != null) f = XFile(r.files.single.path!);
     } else {
       f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1280, imageQuality: 70);
@@ -371,9 +373,16 @@ class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
         child: Container(
           width: 48,
           height: 48,
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: SweepGradient(colors: [Colors.amber, Colors.pink, Colors.cyan, Colors.amber]),
+            gradient: SweepGradient(
+                colors: widget.p['ring_color'] == null
+                    ? const [Colors.amber, Colors.pink, Colors.cyan, Colors.amber]
+                    : [
+                        Color(widget.p['ring_color']),
+                        Color(widget.p['ring_color']).withValues(alpha: 0.15),
+                        Color(widget.p['ring_color'])
+                      ]),
           ),
         ),
       ),
@@ -1075,6 +1084,7 @@ class _ProfileState extends State<Profile> {
         'avatar_url': p!['avatar_url'],
         'cover_url': p!['cover_url'],
         'name_color': p!['name_color'],
+        if (p!['is_developer'] == true) 'ring_color': p!['ring_color'],
       }).eq('id', me);
       if (mounted) Navigator.pop(context);
     } catch (_) {
@@ -1082,8 +1092,8 @@ class _ProfileState extends State<Profile> {
     }
   }
 
-  Future<void> change(String key) async {
-    final url = await pickAndUpload(context);
+  Future<void> change(String key, {bool gif = false}) async {
+    final url = await pickAndUpload(context, gif: gif);
     if (url != null && mounted) setState(() => p![key] = url);
   }
 
@@ -1129,6 +1139,26 @@ class _ProfileState extends State<Profile> {
                   const SizedBox(height: 16),
                   Text(tr('لون الاسم (للمطور)')),
                   picker('name_color'),
+                  const SizedBox(height: 16),
+                  Text(tr('لون الدائرة المضيئة')),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final c in <int?>[null, 0xFFFFC107, 0xFFFF2D75, 0xFF00E5FF, 0xFF39FF14, 0xFFB026FF, 0xFFFF1744, 0xFF2979FF, 0xFFFFFFFF])
+                      InkWell(
+                        onTap: () => setState(() => p!['ring_color'] = c),
+                        child: CircleAvatar(
+                          backgroundColor: c == null ? Colors.grey : Color(c),
+                          child: p!['ring_color'] == c
+                              ? const Icon(Icons.check, color: Colors.black)
+                              : c == null
+                                  ? const Icon(Icons.auto_awesome, color: Colors.white)
+                                  : null,
+                        ),
+                      ),
+                  ]),
+                  TextButton.icon(
+                      onPressed: () => change('avatar_url', gif: true),
+                      icon: const Icon(Icons.gif_box),
+                      label: Text(tr('صورة GIF متحركة'))),
                 ],
                 const SizedBox(height: 24),
                 FilledButton(onPressed: save, child: Text(tr('حفظ'))),
