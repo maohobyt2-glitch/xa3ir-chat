@@ -1670,7 +1670,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
-    prefs.value = {...?db.auth.currentUser?.userMetadata};
+    prefs.value = {...?db.auth.currentUser?.userMetadata, 'lang': deviceLang};
     initPush();
     db.rpc('lift_ban').then((_) {}, onError: (_) {});
     listenCalls(context);
