@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'main.dart';
+import 'sound.dart';
 
 /// نصوص اللعبة: [الإنجليزية، الفرنسية]
 const _words = <String, List<String>>{
+  'انتهى الوقت!': ['Time is up!', 'Temps écoulé !'],
   'لعبة الأسئلة': ['Quiz game', 'Jeu de questions'],
   'أنمي': ['Anime', 'Anime'],
   'مسلسلات': ['TV series', 'Séries'],
@@ -57,17 +59,28 @@ class _QuizState extends State<Quiz> {
   String t(String ar) => code == 'ar' ? ar : _words[ar]?[code == 'en' ? 0 : 1] ?? ar;
   bool busy = false, loading = false, asked = false;
   String error = '';
-  Timer? timer;
+  Timer? timer, clock;
+  static const limit = 30;
+  int left = limit;
+
+  // عداد السؤال: يدق في آخر 5 ثوان
+  void tick() {
+    if (!mounted || q == null || pick != null || game?['done'] == true || left == 0) return;
+    setState(() => left--);
+    if (left <= 5) beep(left == 0 ? 'wrong' : 'tick');
+  }
 
   @override
   void initState() {
     super.initState();
+    clock = Timer.periodic(const Duration(seconds: 1), (_) => tick());
     start();
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    clock?.cancel();
     super.dispose();
   }
 
@@ -94,13 +107,19 @@ class _QuizState extends State<Quiz> {
       final list = await db.from('questions').select('*, picks(*)').eq('game_id', id!).order('n', ascending: false).limit(1);
       final s = await db.rpc('game_score', params: {'g': id}) as List;
       if (!mounted) return;
+      final oldId = q?['id'];
+      final waiting = q != null && pick == null;
       setState(() {
         if (error.startsWith('تعذر الاتصال') || (list.isNotEmpty && q != null && list.first['id'] != q!['id'])) error = '';
         game = g;
         scores = s;
         q = list.isEmpty ? null : list.first;
         pick = q == null || (q!['picks'] as List).isEmpty ? null : Map<String, dynamic>.from(q!['picks'][0]);
+        if (q?['id'] != oldId) left = limit;
       });
+      if (waiting && pick != null && q?['id'] == oldId) {
+        beep(pick!['choice'] == pick!['correct'] ? 'win' : 'wrong');
+      }
       // أول سؤال فقط يُطلب تلقائياً، والباقي بزر «التالي»
       if (g['topic'] != null && g['done'] != true && q == null && !asked) {
         asked = true;
@@ -212,19 +231,40 @@ class _QuizState extends State<Quiz> {
           textAlign: TextAlign.center),
       const SizedBox(height: 8),
       if (q != null) ...[
+        if (pick == null) ...[
+          Text(left == 0 ? t('انتهى الوقت!') : '⏱ $left',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: left <= 5 ? 32 : 22, fontWeight: FontWeight.bold, color: left <= 5 ? Colors.red : null)),
+          TweenAnimationBuilder<double>(
+              key: ValueKey(q!['id']),
+              tween: Tween(end: left / limit),
+              duration: const Duration(seconds: 1),
+              builder: (_, v, __) => LinearProgressIndicator(
+                  value: v, minHeight: 10, color: Color.lerp(Colors.red, Colors.green, v))),
+          const SizedBox(height: 8),
+        ],
         if (q!['image'] != null)
-          Image.network(q!['image'], height: 220, errorBuilder: (_, __, ___) => const SizedBox()),
+          Image.network(q!['image'],
+              height: 220,
+              loadingBuilder: (_, child, p) =>
+                  p == null ? child : const SizedBox(height: 220, child: Center(child: CircularProgressIndicator())),
+              errorBuilder: (_, __, ___) => IconButton(
+                  icon: const Icon(Icons.refresh, size: 40),
+                  onPressed: () async {
+                    await NetworkImage(q!['image']).evict();
+                    if (mounted) setState(() {});
+                  })),
         box(Text(q!['body'], textAlign: TextAlign.center, style: const TextStyle(fontSize: 19))),
         const SizedBox(height: 8),
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < (q!['options'] as List).length; i++)
           InkWell(
-              onTap: pick == null ? () => run('answer', {'q': q!['id'], 'pick': i}) : null,
+              onTap: pick == null && left > 0 ? () => run('answer', {'q': q!['id'], 'pick': i}) : null,
               child: box(Text('${q!['options'][i]}'), shade(i))),
       ],
       const SizedBox(height: 12),
       if (loading)
         const Center(child: CircularProgressIndicator())
-      else if (pick != null || q == null)
+      else if (pick != null || q == null || left == 0)
         FilledButton(onPressed: next, child: Text(t('السؤال التالي'))),
       TextButton(onPressed: () => run('end_game', {'g': id}), child: Text(t('إنهاء الجولة'))),
     ];
