@@ -13,6 +13,7 @@ import 'call.dart';
 import 'extra.dart';
 import 'ui.dart';
 import 'kira.dart';
+import 'themes.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
@@ -483,6 +484,8 @@ Widget nameOf(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, chi
           child: Icon(Icons.verified, size: 17, color: p['badge'] == 'pink' ? const Color(0xFFEC4899) : Colors.lightBlue),
         ),
       if (hasKira(p)) const Padding(padding: EdgeInsetsDirectional.only(start: 5), child: NotebookIcon()),
+      if (!hasKira(p) && themeOf(p.cast()) != null)
+        Padding(padding: const EdgeInsetsDirectional.only(start: 5), child: ThemeBadge(themeOf(p.cast())!)),
     ]);
 
 Future<List<String>?> pickUsers(BuildContext context, {TextEditingController? title}) async {
@@ -1099,6 +1102,7 @@ class _ProfileState extends State<Profile> {
         'avatar_url': p!['avatar_url'],
         'cover_url': p!['cover_url'],
         'name_color': p!['name_color'],
+        if (p!['theme'] != null) 'theme': p!['theme'],
         if (p!['is_developer'] == true) 'ring_color': p!['ring_color'],
       }).eq('id', me);
       if (mounted) Navigator.pop(context);
@@ -1150,6 +1154,7 @@ class _ProfileState extends State<Profile> {
                 ),
                 Text(tr('لون البروفايل')),
                 picker('color'),
+                ThemeLibrary(p!, onPick: (key) => setState(() => p!['theme'] = key)),
                 if (p!['is_developer'] == true) ...[
                   const SizedBox(height: 16),
                   Text(tr('لون الاسم (للمطور)')),
@@ -1260,7 +1265,7 @@ class _ViewProfileState extends State<ViewProfile> {
   }
 
   @override
-  Widget build(BuildContext context) => hasKira(p) ? KiraTheme(child: profile()) : profile();
+  Widget build(BuildContext context) => themed(p, profile());
 
   Widget profile() => Scaffold(
         appBar: AppBar(title: Text(p?['name'] ?? ''), actions: [
@@ -1281,8 +1286,8 @@ class _ViewProfileState extends State<ViewProfile> {
                       width: double.infinity,
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
-                          gradient: hasKira(p)
-                              ? const LinearGradient(colors: [Colors.black, kiraRed, Colors.black])
+                          gradient: themeOf(p) != null
+                              ? LinearGradient(colors: [themeOf(p)!.back, themeOf(p)!.main, themeOf(p)!.back])
                               : brand,
                           borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28))),
                       child: p!['cover_url'] == null ? null : Image.network(p!['cover_url'], fit: BoxFit.cover),
@@ -1295,16 +1300,16 @@ class _ViewProfileState extends State<ViewProfile> {
                         child: Container(
                           width: 100,
                           height: 100,
-                          decoration: BoxDecoration(color: hasKira(p) ? kiraBlack : night, shape: BoxShape.circle),
+                          decoration: BoxDecoration(color: themeOf(p)?.back ?? night, shape: BoxShape.circle),
                           child: Container(
                             padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
-                                color: hasKira(p) ? kiraRed : null,
-                                gradient: hasKira(p) ? null : brand,
+                                color: themeOf(p)?.main,
+                                gradient: themeOf(p) == null ? brand : null,
                                 shape: BoxShape.circle),
                             child: CircleAvatar(
                               radius: 44,
-                              backgroundColor: hasKira(p) ? kiraBlack : night,
+                              backgroundColor: themeOf(p)?.back ?? night,
                               child: Transform.scale(scale: 1.8, child: Avatar(p!)),
                             ),
                           ),
@@ -1551,12 +1556,6 @@ class _SettingsState extends State<Settings> {
               title: Text(tr('إظهار وقت الرسائل')),
               value: prefs.value['time'] != false,
               onChanged: (v) => save('time', v)),
-          if (p?['is_owner'] == true)
-            SwitchListTile(
-                secondary: const NotebookIcon(),
-                title: Text(tr('المذكرة السوداء (خاصة بك)')),
-                value: p?['kira'] == true,
-                onChanged: (v) => run(() => db.rpc('set_kira', params: {'enabled': v}), v ? tr('تم التفعيل') : tr('تمت الإزالة'))),
           head(tr('التوثيق')),
           item(Icons.verified, tr('المطالبة بالتوثيق (100 متابع)'),
               () => run(() => db.rpc('claim_badge'), tr('تم توثيقك لمدة 30 يوماً'))),
