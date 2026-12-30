@@ -374,7 +374,7 @@ class _AvatarState extends State<Avatar> with SingleTickerProviderStateMixin {
       backgroundImage: photo == null ? null : NetworkImage(photo),
       child: photo == null ? Text((widget.p['name'] as String).characters.first) : null,
     );
-    if (!perks(widget.p) || widget.p['ring'] == false) return circle;
+    if (widget.p['is_developer'] != true || widget.p['ring'] == false) return circle;
     return Stack(alignment: Alignment.center, children: [
       RotationTransition(
         turns: spin,
@@ -1092,7 +1092,7 @@ class _ProfileState extends State<Profile> {
         'avatar_url': p!['avatar_url'],
         'cover_url': p!['cover_url'],
         'name_color': p!['name_color'],
-        if (perks(p!)) 'ring_color': p!['ring_color'],
+        if (p!['is_developer'] == true) 'ring_color': p!['ring_color'],
       }).eq('id', me);
       if (mounted) Navigator.pop(context);
     } catch (_) {
@@ -1147,8 +1147,6 @@ class _ProfileState extends State<Profile> {
                   const SizedBox(height: 16),
                   Text(tr('لون الاسم (للمطور)')),
                   picker('name_color'),
-                ],
-                if (perks(p!)) ...[
                   const SizedBox(height: 16),
                   Text(tr('لون الدائرة المضيئة')),
                   Wrap(spacing: 8, runSpacing: 8, children: [
@@ -1165,6 +1163,8 @@ class _ProfileState extends State<Profile> {
                         ),
                       ),
                   ]),
+                ],
+                if (perks(p!)) ...[
                   TextButton.icon(
                       onPressed: () => change('avatar_url', gif: true),
                       icon: const Icon(Icons.gif_box),
@@ -1554,7 +1554,7 @@ class _SettingsState extends State<Settings> {
           item(Icons.verified, tr('المطالبة بالتوثيق (100 متابع)'),
               () => run(() => db.rpc('claim_badge'), tr('تم توثيقك لمدة 30 يوماً'))),
           item(Icons.shopping_bag, tr('شراء التوثيق'), () => go(context, const BuyBadge())),
-          if (p != null && perks(p!))
+          if (p?['is_developer'] == true)
             SwitchListTile(
                 secondary: const Icon(Icons.auto_awesome),
                 title: Text(tr('الدائرة المضيئة')),
