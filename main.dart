@@ -14,6 +14,7 @@ import 'extra.dart';
 import 'ui.dart';
 import 'kira.dart';
 import 'themes.dart';
+import 'chat_extras.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
@@ -634,6 +635,25 @@ class Chat extends StatefulWidget {
 
 class _ChatState extends State<Chat> {
   final input = TextEditingController();
+  final inputFocus = FocusNode();
+  ProfileTheme? wall;
+
+  Future<void> changeWall() async {
+    final picked = await pickChatTheme(context, widget.other['id'], wall);
+    if (mounted) setState(() => wall = picked);
+  }
+
+  Future<void> sendGif() async {
+    final gif = await pickGif(context);
+    if (gif == null) return;
+    try {
+      // GIF من المكتبة يُرسل كرابط، ومن الجهاز كصورة
+      await db.from('messages').insert({...target, 'body': isGif(gif) ? gif : '', if (!isGif(gif)) 'image': gif});
+    } catch (_) {
+      if (mounted) toast(context, tr('لم تُرسل الصورة'));
+    }
+  }
+
   bool get isGroup => widget.other['group'] == true;
   Map<String, dynamic> get target => {isGroup ? 'group_id' : 'receiver': widget.other['id']};
   Map<String, String> names = {};
@@ -682,6 +702,9 @@ class _ChatState extends State<Chat> {
     });
     loadReactions();
     listenTyping();
+    loadChatTheme(widget.other['id']).then((t) {
+      if (mounted) setState(() => wall = t);
+    });
     reactionsChannel = db.channel('reactions-${widget.other['id']}')
       ..onPostgresChanges(
         event: PostgresChangeEvent.all,
@@ -785,7 +808,7 @@ class _ChatState extends State<Chat> {
       constraints: const BoxConstraints(maxWidth: 320),
       decoration: BoxDecoration(
         gradient: mine ? brand : null,
-        color: mine ? null : panel,
+        color: mine ? null : wall == null ? panel : Color.lerp(wall!.back, wall!.main, .3),
         borderRadius: BorderRadiusDirectional.only(
             topStart: r, topEnd: r, bottomStart: mine ? tail : r, bottomEnd: mine ? r : tail),
       ),
@@ -795,7 +818,7 @@ class _ChatState extends State<Chat> {
         Theme(
           data: Theme.of(context).copyWith(
               textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: Colors.white))),
-          child: DefaultTextStyle.merge(style: TextStyle(color: mine ? Colors.white : null), child: content(m)),
+          child: DefaultTextStyle.merge(style: TextStyle(color: mine || wall != null ? Colors.white : null), child: content(m)),
         ),
         reactionsRow((m['id'] as num).toInt()),
         if (prefs.value['time'] != false)
@@ -871,6 +894,7 @@ class _ChatState extends State<Chat> {
   void dispose() {
     rec.dispose();
     input.dispose();
+    inputFocus.dispose();
     typingTimer?.cancel();
     if (typingChannel != null) db.removeChannel(typingChannel!);
     reactionsChannel?.unsubscribe();
@@ -926,11 +950,12 @@ class _ChatState extends State<Chat> {
           child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(m['image'], width: 220)));
     }
     final String body = m['body'];
+    if (isGif(body)) return gifImage(body, 220);
     if (!body.startsWith(secretMark)) return linkText(context, body);
-    return GestureDetector(
-      onTapDown: (_) => setState(() => revealed = m['id']),
-      onTapUp: (_) => setState(() => revealed = null),
-      onTapCancel: () => setState(() => revealed = null),
+    return Listener(
+      onPointerDown: (_) => setState(() => revealed = m['id']),
+      onPointerUp: (_) => setState(() => revealed = null),
+      onPointerCancel: (_) => setState(() => revealed = null),
       child: Text(revealed == m['id'] ? body.substring(1) : tr('🕶 حبر سري: اضغط مطولاً')),
     );
   }
@@ -952,6 +977,7 @@ class _ChatState extends State<Chat> {
     final text = input.text.trim();
     if (text.isEmpty) return;
     input.clear();
+    inputFocus.requestFocus(); // يبقى في وضع الكتابة
     try {
       await db.from('messages').insert({...target, 'body': secret ? '${secretMark}${text}' : text});
     } catch (_) {
@@ -995,7 +1021,15 @@ class _ChatState extends State<Chat> {
         body: SafeArea(
           child: Column(children: [
             Expanded(
-              child: StreamBuilder(
+              // ضغطة مطولة على الخلفية لتغيير ثيم المحادثة
+              child: GestureDetector(
+               behavior: HitTestBehavior.opaque,
+               onLongPress: () {
+                 if (revealed == null) changeWall();
+               },
+               child: ChatWallpaper(
+               theme: wall,
+               child: StreamBuilder(
                 stream: stream,
                 builder: (_, s) {
                   if (s.hasError) return Center(child: Text(tr('انقطع الاتصال، أعد فتح المحادثة')));
@@ -1013,12 +1047,11 @@ class _ChatState extends State<Chat> {
                   );
                 },
               ),
+              ),
+              ),
             ),
             if (imageBusy) const LinearProgressIndicator(),
-            if (typing)
-              Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(tr('يكتب الآن…'), style: TextStyle(color: mint, fontSize: 12))),
+            if (typing) const TypingDots(),
             if (!isGroup || widget.other['is_channel'] != true || widget.other['owner'] == me)
             Padding(
               padding: const EdgeInsets.all(8),
@@ -1027,10 +1060,11 @@ class _ChatState extends State<Chat> {
                   icon: Icon(secret ? Icons.visibility_off : Icons.add_circle, color: mint, size: 30),
                   onSelected: (v) => v == 'letter'
                       ? writeLetter(context, widget.other['id'])
-                      : v == 'image' ? sendImage() : setState(() => secret = !secret),
+                      : v == 'image' ? sendImage() : v == 'gif' ? sendGif() : setState(() => secret = !secret),
                   itemBuilder: (_) => [
                     if (!isGroup) PopupMenuItem(value: 'letter', child: Text(tr('⏳ رسالة مؤجلة'))),
                     PopupMenuItem(value: 'image', child: Text(tr('🖼️ إرسال صورة'))),
+                    const PopupMenuItem(value: 'gif', child: Text('🎞️ GIF')),
                     PopupMenuItem(value: 'secret', child: Text(secret ? tr('🕶 إيقاف الحبر السري') : tr('🕶 الحبر السري'))),
                   ],
                 ),
@@ -1038,7 +1072,10 @@ class _ChatState extends State<Chat> {
                 Expanded(
                   child: TextField(
                     controller: input,
+                    focusNode: inputFocus,
+                    textInputAction: TextInputAction.send,
                     onChanged: sendTyping,
+                    onEditingComplete: () {},
                     onSubmitted: (_) => send(),
                     decoration: InputDecoration(
                         hintText: recording ? tr('جارٍ التسجيل...') : secret ? tr('رسالة سرية') : tr('اكتب رسالة')),
