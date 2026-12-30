@@ -1,5 +1,7 @@
 import 'i18n.dart';
 import 'quiz.dart';
+import 'sound.dart';
+import 'chess_page.dart';
 import 'push.dart';
 import 'dart:math' as math;
 import 'call.dart';
@@ -978,6 +980,8 @@ class _ChatState extends State<Chat> {
               IconButton(tooltip: tr('إضافة أعضاء'), icon: const Icon(Icons.person_add), onPressed: addMembers),
             if (!isGroup)
               IconButton(icon: const Icon(Icons.sports_esports), onPressed: () => go(context, Quiz(widget.other['id']))),
+            if (!isGroup)
+              IconButton(tooltip: 'Chess', icon: const Icon(Icons.grid_on), onPressed: () => go(context, ChessPage(widget.other['id']))),
             if (!isGroup && widget.admin && widget.other['is_developer'] != true)
               IconButton(
                 tooltip: widget.other['banned'] == true ? tr('رفع الحظر') : tr('حظر'),
@@ -1663,6 +1667,7 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     db.removeChannel(presence);
+    stopSounds();
     online.value = {};
     super.dispose();
   }
@@ -1674,6 +1679,7 @@ class _ShellState extends State<Shell> {
     initPush();
     db.rpc('lift_ban').then((_) {}, onError: (_) {});
     listenCalls(context);
+    listenSounds();
     presence.onPresenceSync((_) {
       online.value = {for (final s in presence.presenceState()) for (final p in s.presences) p.payload['id'] as String};
     }).subscribe((status, _) async {
