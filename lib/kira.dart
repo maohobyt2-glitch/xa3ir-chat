@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 // ميزة خاصة بحساب المالك: دفتر أسود بجانب الاسم وثيم للبروفايل (تصميم أصلي)
-bool hasKira(Map<String, dynamic>? p) => p?['is_owner'] == true && p?['kira'] == true;
+bool hasKira(Map<String, dynamic>? p) =>
+    (p?['theme'] == 'kira' && (p?['is_developer'] == true || p?['is_owner'] == true)) ||
+    (p?['theme'] == null && p?['is_owner'] == true && p?['kira'] == true);
 
 const kiraRed = Color(0xFFB3121B);
 const kiraBlack = Color(0xFF0A0708);

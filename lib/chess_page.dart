@@ -26,7 +26,6 @@ class ChessPage extends StatefulWidget {
 }
 
 class _ChessPageState extends State<ChessPage> {
-  static const glyphs = {'k': '♚', 'q': '♛', 'r': '♜', 'b': '♝', 'n': '♞', 'p': '♟'};
   Map<String, dynamic>? row;
   String? selected;
   Set<String> targets = {};
@@ -192,8 +191,8 @@ class _ChessPageState extends State<ChessPage> {
     final file = i % 8, rank = 8 - i ~/ 8;
     final name = '${'abcdefgh'[file]}$rank';
     final piece = game.get(name);
-    var color = (file + i ~/ 8).isEven ? const Color(0xFFE3E9F4) : const Color(0xFF4A6FA5);
-    if (name == selected) color = const Color(0xFF00C2A8);
+    var color = (file + i ~/ 8).isEven ? const Color(0xFFEBDDC3) : const Color(0xFF8B5E3C);
+    if (name == selected) color = const Color(0xFFF2C14E);
     return GestureDetector(
       onTap: () => tap(name),
       child: Container(
@@ -205,14 +204,10 @@ class _ChessPageState extends State<ChessPage> {
                 width: cell * .8,
                 height: cell * .8,
                 decoration: BoxDecoration(
-                    shape: BoxShape.circle, border: Border.all(color: const Color(0xFF00C2A8), width: 4))),
+                    shape: BoxShape.circle, border: Border.all(color: const Color(0xFF2E7D4F), width: 4))),
           if (piece != null)
-            Text('${glyphs['${piece.type}']}\uFE0E',
-                style: TextStyle(
-                    fontSize: cell * .72,
-                    height: 1,
-                    color: piece.color == ch.Color.WHITE ? Colors.white : Colors.black,
-                    shadows: const [Shadow(blurRadius: 3, color: Colors.black87)])),
+            CustomPaint(
+                size: Size.square(cell * .9), painter: PiecePainter('${piece.type}', piece.color == ch.Color.WHITE)),
         ]),
       ),
     );
@@ -246,4 +241,53 @@ class _ChessPageState extends State<ChessPage> {
       ),
     );
   }
+}
+
+/// قطع مرسومة، فتظهر متطابقة على ويندوز وأندرويد
+class PiecePainter extends CustomPainter {
+  final String type;
+  final bool white;
+  PiecePainter(this.type, this.white);
+
+  static const shapes = <String, List<List<double>>>{
+    'p': [[38, 45, 62, 45, 66, 76, 34, 76]],
+    'r': [[28, 18, 39, 18, 39, 28, 45, 28, 45, 18, 55, 18, 55, 28, 61, 28, 61, 18, 72, 18, 72, 40, 64, 44, 68, 76, 32, 76, 36, 44, 28, 40]],
+    'n': [[32, 76, 36, 58, 52, 44, 34, 52, 22, 46, 26, 36, 46, 18, 50, 8, 58, 18, 72, 30, 76, 50, 70, 76]],
+    'b': [[50, 16, 66, 34, 68, 48, 58, 60, 64, 76, 36, 76, 42, 60, 32, 48, 34, 34]],
+    'q': [[30, 76, 18, 28, 36, 48, 38, 20, 50, 46, 62, 20, 64, 48, 82, 28, 70, 76]],
+    'k': [[45, 6, 55, 6, 55, 14, 63, 14, 63, 24, 55, 24, 55, 34, 45, 34, 45, 24, 37, 24, 37, 14, 45, 14], [34, 76, 20, 50, 24, 36, 40, 32, 50, 40, 60, 32, 76, 36, 80, 50, 66, 76]],
+  };
+  static const balls = <String, List<List<double>>>{
+    'p': [[50, 32, 15]],
+    'b': [[50, 11, 6]],
+    'q': [[18, 24, 6], [38, 16, 6], [62, 16, 6], [82, 24, 6]],
+  };
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 100);
+    final path = Path();
+    for (final s in shapes[type]!) {
+      path.addPolygon([for (var i = 0; i < s.length; i += 2) Offset(s[i], s[i + 1])], true);
+    }
+    for (final b in balls[type] ?? const <List<double>>[]) {
+      path.addOval(Rect.fromCircle(center: Offset(b[0], b[1]), radius: b[2]));
+    }
+    final base = Path()..addRRect(RRect.fromLTRBR(24, 76, 76, 92, const Radius.circular(6)));
+    final body = Paint()..color = white ? const Color(0xFFFFF8E7) : const Color(0xFF232733);
+    final edge = Paint()
+      ..color = white ? const Color(0xFF3B2A1A) : const Color(0xFFE8C27A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5
+      ..strokeJoin = StrokeJoin.round;
+    for (final part in [path, base]) {
+      canvas.drawPath(part, edge);
+      canvas.drawPath(part, body);
+    }
+    if (type == 'n') canvas.drawCircle(const Offset(48, 30), 3.5, Paint()..color = edge.color);
+    if (type == 'b') canvas.drawLine(const Offset(56, 28), const Offset(44, 46), edge);
+  }
+
+  @override
+  bool shouldRepaint(PiecePainter old) => old.type != type || old.white != white;
 }
