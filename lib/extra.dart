@@ -57,7 +57,15 @@ class _WatchState extends State<Watch> {
       final mine = await db.from('profiles').select('is_developer').eq('id', me).single();
       var q = db.from('reels').select('*, profiles!reels_author_fkey(*), reel_likes(user_id), reel_comments(id)');
       if (widget.open != null) q = q.eq('url', widget.open!);
-      final r = await q.order('created_at').limit(30);
+      final r = await q.order('created_at').limit(100);
+      final old = reels;
+      if (old == null) {
+        await rank(r);
+      } else {
+        // لا نعيد الترتيب أثناء المشاهدة
+        final at = {for (var i = 0; i < old.length; i++) old[i]['id']: i};
+        r.sort((a, b) => (at[a['id']] ?? old.length).compareTo(at[b['id']] ?? old.length));
+      }
       if (!mounted) return;
       final first = reels == null;
       setState(() {
@@ -68,6 +76,38 @@ class _WatchState extends State<Watch> {
       if (first) seen(0);
     } catch (e) {
       if (mounted) toast(context, '${e}');
+    }
+  }
+
+  /// يقدّم المقاطع القريبة مما أعجبك: نفس الناشر أو كلمات مشابهة في العنوان
+  Future<void> rank(List<Map<String, dynamic>> r) async {
+    try {
+      final likes = await db.from('reel_likes').select('reels(author, title)').eq('user_id', me).limit(100);
+      Iterable<String> words(dynamic t) => '${t ?? ''}'.toLowerCase().split(' ').where((w) => w.length > 2);
+      final authors = <dynamic, int>{};
+      final liked = <String>{};
+      for (final x in likes) {
+        final v = x['reels'];
+        if (v == null) continue;
+        authors[v['author']] = (authors[v['author']] ?? 0) + 1;
+        liked.addAll(words(v['title']));
+      }
+      if (authors.isEmpty) return;
+      double score(Map<String, dynamic> v) {
+        final mine = (v['reel_likes'] as List).any((l) => l['user_id'] == me);
+        final a = (authors[v['author']] ?? 0).clamp(0, 5);
+        final w = words(v['title']).where(liked.contains).length.clamp(0, 3);
+        return a * 2.0 + w - (mine ? 6 : 0); // ما أعجبت به سابقاً يتأخر
+      }
+
+      final scores = {for (final v in r) v['id']: score(v)};
+      final at = {for (var i = 0; i < r.length; i++) r[i]['id']: i};
+      r.sort((a, b) {
+        final c = scores[b['id']]!.compareTo(scores[a['id']]!);
+        return c != 0 ? c : at[a['id']]!.compareTo(at[b['id']]!);
+      });
+    } catch (_) {
+      // يبقى الترتيب بالأحدث
     }
   }
 
