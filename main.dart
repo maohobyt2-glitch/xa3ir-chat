@@ -1,4 +1,5 @@
 import 'i18n.dart';
+import 'quiz.dart';
 import 'push.dart';
 import 'dart:math' as math;
 import 'call.dart';
@@ -975,6 +976,8 @@ class _ChatState extends State<Chat> {
                   onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CallPage(widget.other)))),
             if (isGroup && widget.other['owner'] == me)
               IconButton(tooltip: tr('إضافة أعضاء'), icon: const Icon(Icons.person_add), onPressed: addMembers),
+            if (!isGroup)
+              IconButton(icon: const Icon(Icons.sports_esports), onPressed: () => go(context, Quiz(widget.other['id']))),
             if (!isGroup && widget.admin && widget.other['is_developer'] != true)
               IconButton(
                 tooltip: widget.other['banned'] == true ? tr('رفع الحظر') : tr('حظر'),
@@ -2043,8 +2046,12 @@ class PostCard extends StatelessWidget {
     return tr('{0}ي', [d.inDays]);
   }
 
+  // عرض مريح على الحاسوب
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: card(context)));
+
+  Widget card(BuildContext context) {
     final liked = (x['likes'] as List).any((l) => l['user_id'] == me);
     Future<void> open() async {
       await Navigator.push(context, MaterialPageRoute(builder: (_) => PostPage(x['id'], admin)));
