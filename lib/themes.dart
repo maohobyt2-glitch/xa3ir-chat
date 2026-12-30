@@ -109,32 +109,50 @@ class MotifPainter extends CustomPainter {
       final r = 5.0 + i % 4 * 3;
       canvas.save();
       canvas.translate(x, y);
-      canvas.rotate(math.sin((v + i * .2) * math.pi * 2));
-      switch (theme.motif) {
-        case 'crystals':
-          final path = Path()
-            ..moveTo(0, -r * 2)
-            ..lineTo(r * .8, 0)
-            ..lineTo(0, r * 2)
-            ..lineTo(-r * .8, 0)
-            ..close();
-          canvas.drawPath(path, fill);
-          canvas.drawPath(path, line);
-        case 'rings':
-          canvas.drawCircle(Offset.zero, r * 2, line);
-          canvas.drawCircle(Offset.zero, r * .6, fill);
-        case 'petals':
-          canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: r, height: r * 2.4), fill);
-        case 'embers':
-          canvas.drawCircle(Offset.zero, r * .55, fill);
-          canvas.drawCircle(Offset.zero, r, line);
-        case 'streaks':
-          canvas.drawLine(Offset(-r * 3, r * 2), Offset(r * 3, -r * 2), line);
-        default:
-          canvas.drawArc(Rect.fromCircle(center: Offset.zero, radius: r * 2), math.pi, math.pi, false, line);
-          canvas.drawArc(Rect.fromCircle(center: Offset.zero, radius: r), math.pi, math.pi, false, line);
-      }
+      drawShape(canvas, theme.motif, r * 1.6, v * math.pi * 8 + i, fill, line);
       canvas.restore();
+    }
+  }
+
+  // أشكال أصلية: القلب يدور أثناء نزول الشكل أو صعوده
+  static void drawShape(Canvas canvas, String motif, double r, double spin, Paint fill, Paint line) {
+    Offset at(double a, double d) => Offset(math.cos(a) * d, math.sin(a) * d);
+    Path star(int points, double outer, double inner, double turn) => Path()
+      ..addPolygon(
+          [for (var k = 0; k < points * 2; k++) at(turn + k * math.pi / points, k.isEven ? outer : inner)], true);
+    void broken(double d, double turn, int parts) {
+      for (var k = 0; k < parts; k++) {
+        canvas.drawArc(Rect.fromCircle(center: Offset.zero, radius: d), turn + k * 2 * math.pi / parts,
+            math.pi / parts * 1.3, false, line);
+      }
+    }
+
+    switch (motif) {
+      case 'crystals':
+        canvas.drawPath(star(3, r * 1.3, r * .65, -math.pi / 2), line);
+        canvas.drawPath(star(3, r * .8, r * .25, spin), fill);
+      case 'rings':
+        canvas.drawCircle(Offset.zero, r, line);
+        canvas.drawCircle(Offset.zero, r * .35, fill);
+        for (var k = 0; k < 2; k++) {
+          canvas.drawCircle(at(spin + k * math.pi, r), r * .18, fill);
+        }
+      case 'petals': // حلقتان متعاكستان ونجمة رباعية تدور
+        broken(r * 1.3, spin * .5, 4);
+        broken(r * .95, -spin * .7, 6);
+        canvas.drawPath(star(4, r * .85, r * .18, spin), fill);
+      case 'embers':
+        canvas.drawPath(star(8, r * 1.2, r * .65, spin * .6), line);
+        canvas.drawCircle(Offset.zero, r * .45, fill);
+      case 'streaks':
+        broken(r * 1.2, -spin * .5, 2);
+        canvas.drawPath(star(2, r * 1.2, r * .14, spin), fill);
+        canvas.drawPath(star(2, r * 1.2, r * .14, spin + math.pi / 2), fill);
+      default:
+        for (var k = 1; k <= 3; k++) {
+          canvas.drawArc(Rect.fromCircle(center: Offset.zero, radius: r * k * .42), spin + k * 2.1, math.pi * 1.2,
+              false, line);
+        }
     }
   }
 
