@@ -2,6 +2,38 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'main.dart';
 
+/// نصوص اللعبة: [الإنجليزية، الفرنسية]
+const _words = <String, List<String>>{
+  'لعبة الأسئلة': ['Quiz game', 'Jeu de questions'],
+  'أنمي': ['Anime', 'Anime'],
+  'مسلسلات': ['TV series', 'Séries'],
+  'أفلام': ['Movies', 'Films'],
+  'كرة القدم': ['Football', 'Football'],
+  'ألعاب الفيديو': ['Video games', 'Jeux vidéo'],
+  'علوم': ['Science', 'Sciences'],
+  'تاريخ': ['History', 'Histoire'],
+  'جغرافيا': ['Geography', 'Géographie'],
+  'سهل': ['Easy', 'Facile'],
+  'متوسط': ['Medium', 'Moyen'],
+  'صعب': ['Hard', 'Difficile'],
+  'الصعوبة': ['Difficulty', 'Difficulté'],
+  'الموضوع': ['Topic', 'Sujet'],
+  'السؤال': ['Question', 'Question'],
+  'السؤال التالي': ['Next question', 'Question suivante'],
+  'إنهاء الجولة': ['End round', 'Terminer la partie'],
+  'أنت': ['You', 'Vous'],
+  'في انتظار موافقة الطرف الآخر…': ['Waiting for your friend to join…', 'En attente de votre ami…'],
+  'انتهت الجولة. اضغط 🎮 في المحادثة لجولة جديدة': ['Round over. Tap 🎮 in the chat to play again', 'Partie terminée. Touchez 🎮 pour rejouer'],
+  'في انتظار إجابة صديقك (30 ثانية على الأكثر)': ['Waiting for your friend (30 seconds at most)', 'En attente de votre ami (30 secondes max)'],
+  'تعذر تحضير السؤال، اضغط للمحاولة من جديد': ['Could not prepare a question, tap to retry', 'Question indisponible, réessayez'],
+  'تعذر الاتصال، نعيد المحاولة…': ['Connection failed, retrying…', 'Connexion échouée, nouvel essai…'],
+  'صور المسلسلات والأنمي: TVmaze.com': ['Show images: TVmaze.com', 'Images des séries : TVmaze.com'],
+  '👑 أسطورة': ['👑 Legend', '👑 Légende'],
+  '🥇 ذهبي': ['🥇 Gold', '🥇 Or'],
+  '🥈 فضي': ['🥈 Silver', '🥈 Argent'],
+  '🥉 مبتدئ': ['🥉 Beginner', '🥉 Débutant'],
+};
+
 class Quiz extends StatefulWidget {
   final String other;
   const Quiz(this.other, {super.key});
@@ -14,7 +46,15 @@ class _QuizState extends State<Quiz> {
   int? id;
   Map<String, dynamic>? game, q, pick;
   List scores = [];
-  String level = 'متوسط';
+  String level = 'متوسط', picked = 'ar';
+
+  // لغة الجولة محفوظة مع الموضوع فيراها اللاعبان بنفس اللغة
+  String get code {
+    final parts = '${game?['topic'] ?? ''}'.split(' · ');
+    return parts.length > 2 ? parts[2] : picked;
+  }
+
+  String t(String ar) => code == 'ar' ? ar : _words[ar]?[code == 'en' ? 0 : 1] ?? ar;
   bool busy = false, loading = false, asked = false;
   String error = '';
   Timer? timer;
@@ -113,7 +153,7 @@ class _QuizState extends State<Quiz> {
                 ListTile(
                     leading: Text('${i + 1}'),
                     title: Text('${r[i]['name']}'),
-                    subtitle: Text(title(r[i]['points'])),
+                    subtitle: Text(t(title(r[i]['points']))),
                     trailing: Text('${r[i]['points']}')),
             ]));
   }
@@ -129,18 +169,27 @@ class _QuizState extends State<Quiz> {
 
   List<Widget> body() {
     if (game == null) return [const Center(child: CircularProgressIndicator())];
-    if (game!['done'] == true) return [box(const Text('انتهت الجولة. اضغط 🎮 في المحادثة لجولة جديدة', textAlign: TextAlign.center))];
-    if (game!['accepted'] != true) return [box(const Text('في انتظار موافقة الطرف الآخر…', textAlign: TextAlign.center))];
+    if (game!['done'] == true) return [box(Text(t('انتهت الجولة. اضغط 🎮 في المحادثة لجولة جديدة'), textAlign: TextAlign.center))];
+    if (game!['accepted'] != true) return [box(Text(t('في انتظار موافقة الطرف الآخر…'), textAlign: TextAlign.center))];
     if (game!['topic'] == null) {
       return [
-        const Text('الصعوبة', style: TextStyle(fontWeight: FontWeight.bold)),
+        SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'ar', label: Text('العربية')),
+              ButtonSegment(value: 'en', label: Text('English')),
+              ButtonSegment(value: 'fr', label: Text('Français')),
+            ],
+            selected: {picked},
+            onSelectionChanged: (v) => setState(() => picked = v.first)),
+        const SizedBox(height: 16),
+        Text(t('الصعوبة'), style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         SegmentedButton<String>(
-            segments: [for (final l in ['سهل', 'متوسط', 'صعب']) ButtonSegment(value: l, label: Text(l))],
+            segments: [for (final l in ['سهل', 'متوسط', 'صعب']) ButtonSegment(value: l, label: Text(t(l)))],
             selected: {level},
             onSelectionChanged: (v) => setState(() => level = v.first)),
         const SizedBox(height: 20),
-        const Text('الموضوع', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(t('الموضوع'), style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         GridView.count(
           crossAxisCount: 2,
@@ -148,17 +197,19 @@ class _QuizState extends State<Quiz> {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           children: [
-            for (final t in topics)
+            for (final name in topics)
               Card(
                   child: InkWell(
-                      onTap: () => run('set_topic', {'g': id, 't': '$t · $level'}),
-                      child: Center(child: Text(t)))),
+                      onTap: () => run('set_topic', {'g': id, 't': '$name · $level · $picked'}),
+                      child: Center(child: Text(t(name))))),
           ],
         ),
       ];
     }
     return [
-      Text('${game!['topic']}${q == null ? '' : ' · السؤال ${q!['n']}'}', textAlign: TextAlign.center),
+      Text(
+          '${'${game!['topic']}'.split(' · ').take(2).map(t).join(' · ')}${q == null ? '' : ' · ${t('السؤال')} ${q!['n']}'}',
+          textAlign: TextAlign.center),
       const SizedBox(height: 8),
       if (q != null) ...[
         if (q!['image'] != null)
@@ -174,14 +225,14 @@ class _QuizState extends State<Quiz> {
       if (loading)
         const Center(child: CircularProgressIndicator())
       else if (pick != null || q == null)
-        FilledButton(onPressed: next, child: const Text('السؤال التالي')),
-      TextButton(onPressed: () => run('end_game', {'g': id}), child: const Text('إنهاء الجولة')),
+        FilledButton(onPressed: next, child: Text(t('السؤال التالي'))),
+      TextButton(onPressed: () => run('end_game', {'g': id}), child: Text(t('إنهاء الجولة'))),
     ];
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('لعبة الأسئلة'), actions: [
+        appBar: AppBar(title: Text(t('لعبة الأسئلة')), actions: [
           IconButton(icon: const Icon(Icons.leaderboard), onPressed: ranks),
         ]),
         body: Center(
@@ -193,14 +244,14 @@ class _QuizState extends State<Quiz> {
                   Expanded(
                       child: box(
                           Column(children: [
-                            Text(p['mine'] == true ? 'أنت' : '${p['name']}'),
+                            Text(p['mine'] == true ? t('أنت') : '${p['name']}'),
                             Text('${p['points']}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
                           ]))),
               ]),
-              if (error.isNotEmpty) Padding(padding: const EdgeInsets.all(8), child: Text(error, textAlign: TextAlign.center)),
+              if (error.isNotEmpty) Padding(padding: const EdgeInsets.all(8), child: Text(t(error), textAlign: TextAlign.center)),
               ...body(),
               const SizedBox(height: 8),
-              const Text('صور المسلسلات والأنمي: TVmaze.com', textAlign: TextAlign.center, style: TextStyle(fontSize: 11)),
+              Text(t('صور المسلسلات والأنمي: TVmaze.com'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)),
             ]),
           ),
         ),
