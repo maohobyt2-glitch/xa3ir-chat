@@ -1,3 +1,4 @@
+import 'likes.dart';
 import 'i18n.dart';
 import 'quiz.dart';
 import 'sound.dart';
