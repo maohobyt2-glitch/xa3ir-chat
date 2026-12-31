@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:video_player/video_player.dart';
 import 'main.dart';
+import 'likes.dart';
 import 'ui.dart';
 
 void go(BuildContext c, Widget page) => Navigator.push(c, MaterialPageRoute(builder: (_) => page));
@@ -170,10 +171,13 @@ class _WatchState extends State<Watch> {
         if (!mounted) return;
         final to = await choose(context, {
           'copy': tr('🔗 نسخ الرابط'),
+          if (r['status'] == 'ok') 'story': l3('➕ أضف إلى قصتي', '➕ Add to my story', '➕ Ajouter à ma story'),
           for (final p in friends.take(8)) p['id']: tr('إرسال إلى {0}', [p['name']]),
         });
         if (to == null) return;
-        if (to == 'copy') {
+        if (to == 'story') {
+          await db.from('stories').insert({'video': r['url']});
+        } else if (to == 'copy') {
           await Clipboard.setData(ClipboardData(text: r['url']));
         } else {
           await db.from('messages').insert({'receiver': to, 'body': '🎬 ${r['title']}\n${r['url']}'});
@@ -952,8 +956,10 @@ class _StoriesState extends State<Stories> {
     return null;
   }
 
-  Future<void> openNote(Map<String, dynamic> p, Map<String, dynamic> n) =>
-      showDialog(context: context, builder: (_) => NoteCard(p, n));
+  Future<void> openNote(Map<String, dynamic> p, Map<String, dynamic> n) async {
+    await showDialog(context: context, builder: (_) => NoteCard(p, n));
+    if (mounted) await run(() async {});
+  }
 
   Future<void> tap(Map<String, dynamic> p) async {
     final mine = p['id'] == me;
@@ -963,10 +969,14 @@ class _StoriesState extends State<Stories> {
         'story': tr('➕ إضافة ستوري'),
         'note': tr('🎵 كتابة نوت'),
         if (list.isNotEmpty) 'view': tr('👁 عرض قصتي'),
+        if (noteOf(p) != null) 'open': l3('💬 عرض النوت', '💬 View note', '💬 Voir la note'),
+        if (noteOf(p) != null) 'clear': l3('🗑 مسح النوت', '🗑 Delete note', '🗑 Supprimer la note'),
       });
       if (!mounted || a == null) return;
       if (a == 'story') return addStory();
       if (a == 'note') return addNote();
+      if (a == 'open') return openNote(p, noteOf(p)!);
+      if (a == 'clear') return run(() => db.rpc('clear_note'));
     }
     if (list.isEmpty) {
       final n = noteOf(p);
@@ -1108,6 +1118,20 @@ class _NoteCardState extends State<NoteCard> {
                 Text(widget.person['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
               ])),
           const SizedBox(height: 12),
+          LikeButton('note', noteKey(widget.note), widget.person['id']),
+          if (mine)
+            TextButton.icon(
+              icon: const Icon(Icons.delete, color: Colors.red),
+              label: Text(l3('مسح النوت', 'Delete note', 'Supprimer la note')),
+              onPressed: () async {
+                try {
+                  await db.rpc('clear_note');
+                  if (context.mounted) Navigator.pop(context);
+                } catch (e) {
+                  if (context.mounted) toast(context, '$e');
+                }
+              },
+            ),
           if (!mine)
             Busy(
               action: reply,
@@ -1157,7 +1181,15 @@ class _StoryViewState extends State<StoryView> {
         ]),
         body: GestureDetector(
           onTap: () => i + 1 < widget.list.length ? setState(() => i++) : Navigator.pop(context),
-          child: SizedBox.expand(child: Image.network(widget.list[i]['image'], fit: BoxFit.contain)),
+          child: SizedBox.expand(
+              child: widget.list[i]['video'] != null
+                  // IgnorePointer حتى تنقلك اللمسة إلى القصة التالية
+                  ? IgnorePointer(child: Player(widget.list[i]['video'], key: ValueKey(widget.list[i]['id'])))
+                  : Image.network(widget.list[i]['image'], fit: BoxFit.contain)),
+        ),
+        bottomNavigationBar: SafeArea(
+          child: LikeButton('story', '${widget.list[i]['id']}', widget.p['id'],
+              key: ValueKey('like-${widget.list[i]['id']}')),
         ),
       );
 }
