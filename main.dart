@@ -15,6 +15,7 @@ import 'ui.dart';
 import 'kira.dart';
 import 'themes.dart';
 import 'chat_extras.dart';
+import 'check.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:async';
@@ -167,6 +168,7 @@ class _LoginState extends State<Login> {
     setState(() => busy = true);
     try {
       if (signUp) {
+        if (!await allowed(text: '${u.split('@').first} ${full.text.trim()}')) throw AuthException(blocked);
         await db.auth.signUp(email: email, password: pass.text, data: {'name': full.text.trim().isEmpty ? u.split('@').first : full.text.trim()});
       } else {
         await db.auth.signInWithPassword(email: email, password: pass.text);
@@ -637,6 +639,30 @@ class _ChatState extends State<Chat> {
   final input = TextEditingController();
   final inputFocus = FocusNode();
   ProfileTheme? wall;
+  Map<String, dynamic>? replyTo;
+  List<Map<String, dynamic>> loaded = [];
+
+  void startReply(Map<String, dynamic> m) {
+    setState(() => replyTo = m);
+    inputFocus.requestFocus();
+  }
+
+  // نص مختصر للرسالة المقتبسة، دون كشف الرسائل السرية
+  String snippet(Map<String, dynamic>? m) {
+    if (m == null) return l3('رسالة سابقة', 'Earlier message', 'Message précédent');
+    final String body = m['body'];
+    if (body.startsWith(secretMark)) return '🤫';
+    if (isGif(body)) return 'GIF';
+    if (body.isNotEmpty) return body;
+    return m['audio'] != null ? '🎤' : '📷';
+  }
+
+  Widget quote(String text) => Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(10)),
+        child: Text('↩ $text', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+      );
 
   Future<void> changeWall() async {
     final picked = await pickChatTheme(context, widget.other['id'], wall);
@@ -647,6 +673,10 @@ class _ChatState extends State<Chat> {
     final gif = await pickGif(context);
     if (gif == null) return;
     try {
+      if (!await gifAllowed(gif)) {
+        if (mounted) toast(context, blocked);
+        return;
+      }
       // GIF من المكتبة يُرسل كرابط، ومن الجهاز كصورة
       await db.from('messages').insert({...target, 'body': isGif(gif) ? gif : '', if (!isGif(gif)) 'image': gif});
     } catch (_) {
@@ -815,6 +845,7 @@ class _ChatState extends State<Chat> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
         if (isGroup && !mine)
           Text(names[m['sender']] ?? '', style: const TextStyle(color: mint, fontWeight: FontWeight.bold)),
+        if (m['reply_to'] != null) quote(snippet(loaded.where((x) => x['id'] == m['reply_to']).firstOrNull)),
         Theme(
           data: Theme.of(context).copyWith(
               textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: Colors.white))),
@@ -848,6 +879,7 @@ class _ChatState extends State<Chat> {
                 ),
             ]),
           ),
+          ListTile(title: Text(l3('↩ رد', '↩ Reply', '↩ Répondre')), onTap: () => Navigator.pop(c, 'reply')),
           if (body.isNotEmpty) ListTile(title: Text(tr('نسخ')), onTap: () => Navigator.pop(c, 'copy')),
           if (mine && body.isNotEmpty) ListTile(title: Text(tr('تعديل')), onTap: () => Navigator.pop(c, 'edit')),
           if (mine) ListTile(title: Text(tr('حذف للجميع')), onTap: () => Navigator.pop(c, 'delete')),
@@ -855,6 +887,7 @@ class _ChatState extends State<Chat> {
       ),
     );
     if (!mounted || a == null) return;
+    if (a == 'reply') return startReply(m);
     if (a == 'copy') {
       await Clipboard.setData(ClipboardData(text: body));
       return;
@@ -978,10 +1011,17 @@ class _ChatState extends State<Chat> {
     if (text.isEmpty) return;
     input.clear();
     inputFocus.requestFocus(); // يبقى في وضع الكتابة
+    final replied = replyTo;
+    if (replied != null) setState(() => replyTo = null);
     try {
-      await db.from('messages').insert({...target, 'body': secret ? '${secretMark}${text}' : text});
+      await db.from('messages').insert({
+        ...target,
+        'body': secret ? '${secretMark}${text}' : text,
+        if (replied != null) 'reply_to': replied['id'],
+      });
     } catch (_) {
       if (!mounted) return;
+      setState(() => replyTo = replied);
       input.text = input.text.isEmpty ? text : '${text} ${input.text}';
       input.selection = TextSelection.collapsed(offset: input.text.length);
       toast(context, tr('لم تُرسل الرسالة، حاول مجدداً'));
@@ -1034,15 +1074,26 @@ class _ChatState extends State<Chat> {
                 builder: (_, s) {
                   if (s.hasError) return Center(child: Text(tr('انقطع الاتصال، أعد فتح المحادثة')));
                   final m = s.data ?? [];
+                  loaded = m;
                   if (s.hasData && m.isEmpty) return Center(child: Text(tr('ابدأ المحادثة 👋')));
                   return ListView.builder(
                     reverse: true,
                     itemCount: m.length,
-                    itemBuilder: (_, i) => Align(
-                      alignment: m[i]['sender'] == me
-                          ? AlignmentDirectional.centerStart
-                          : AlignmentDirectional.centerEnd,
-                      child: bubble(m[i]),
+                    // اسحب الرسالة للرد عليها
+                    itemBuilder: (_, i) => Dismissible(
+                      key: ValueKey('reply-${m[i]['id']}'),
+                      dismissThresholds: const {DismissDirection.startToEnd: .2, DismissDirection.endToStart: .2},
+                      background: const Icon(Icons.reply, color: mint),
+                      confirmDismiss: (_) async {
+                        startReply(m[i]);
+                        return false;
+                      },
+                      child: Align(
+                        alignment: m[i]['sender'] == me
+                            ? AlignmentDirectional.centerStart
+                            : AlignmentDirectional.centerEnd,
+                        child: bubble(m[i]),
+                      ),
                     ),
                   );
                 },
@@ -1052,6 +1103,13 @@ class _ChatState extends State<Chat> {
             ),
             if (imageBusy) const LinearProgressIndicator(),
             if (typing) const TypingDots(),
+            if (replyTo != null)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.reply, color: mint),
+                title: Text(snippet(replyTo), maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => replyTo = null)),
+              ),
             if (!isGroup || widget.other['is_channel'] != true || widget.other['owner'] == me)
             Padding(
               padding: const EdgeInsets.all(8),
@@ -1181,6 +1239,7 @@ class _ProfileState extends State<Profile> {
                     final u = await ask(context, tr('اليوزر الجديد'), '${p!['username']}');
                     if (u == null || u.isEmpty) return;
                     try {
+                      if (!await allowed(text: u)) throw blocked;
                       await db.rpc('change_username', params: {'new_name': u.toLowerCase()});
                       await db.auth.refreshSession();
                       if (mounted) setState(() => p!['username'] = u.toLowerCase());
@@ -2205,11 +2264,12 @@ class _PostPageState extends State<PostPage> {
     if (text.isEmpty || sending) return;
     setState(() => sending = true);
     try {
+      if (!await allowed(text: text)) throw blocked;
       await db.from('comments').insert({'post_id': widget.id, 'body': text});
       if (mounted && input.text.trim() == text) input.clear();
       await load();
-    } catch (_) {
-      if (mounted) toast(context, tr('لم يُرسل التعليق، حاول مجدداً'));
+    } catch (e) {
+      if (mounted) toast(context, e == blocked ? blocked : tr('لم يُرسل التعليق، حاول مجدداً'));
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -2296,6 +2356,10 @@ class _ReelCommentsState extends State<ReelComments> {
     if (text.isEmpty || sending) return;
     setState(() => sending = true);
     await run(() async {
+      if (!await allowed(text: text)) {
+        if (mounted) toast(context, blocked);
+        return;
+      }
       await db.from('reel_comments').insert({'reel_id': widget.id, 'body': text});
       if (mounted && input.text.trim() == text) input.clear();
     });
