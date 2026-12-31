@@ -7,7 +7,7 @@ import 'main.dart';
 import 'themes.dart';
 
 /// ضع هنا مفتاحك المجاني من developers.giphy.com
-const giphyKey = '';
+const giphyKey = '5k3ntWq6mOT8Eckldqua1kxn78hQpJwG';
 
 String _l(String ar, String en, String fr) => lang == 'ar' ? ar : lang == 'fr' ? fr : en;
 
