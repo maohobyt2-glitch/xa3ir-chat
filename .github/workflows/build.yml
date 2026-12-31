@@ -26,7 +26,22 @@ jobs:
       - run: for d in android/app/src/main/res/mipmap-*dpi; do cp icon.png "$d/ic_launcher.png"; done
       # يمنع R8 من إتلاف كود شاشة المكالمة في نسخة الإصدار
       - run: echo '-keep class com.hiennv.flutter_callkit_incoming.** { *; }' >> android/app/proguard-rules.pro
-      - run: flutter build apk --release
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
+      # توقيع التطبيق بمفتاحك الثابت حتى تُثبَّت التحديثات فوق النسخة القديمة
+      - env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::أضف KEYSTORE_BASE64 و KEYSTORE_PASSWORD في Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/key.jks"
+          SIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          "$SIGNER" sign --ks "$RUNNER_TEMP/key.jks" --ks-key-alias zonechat --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD "$APK"
+          "$SIGNER" verify --print-certs "$APK"
+          rm "$RUNNER_TEMP/key.jks"
       - uses: actions/upload-artifact@v4
         with:
           name: apk
