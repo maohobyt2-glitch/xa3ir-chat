@@ -1,3 +1,4 @@
+import 'google.dart';
 import 'likes.dart';
 import 'i18n.dart';
 import 'quiz.dart';
@@ -155,61 +156,106 @@ class Login extends StatefulWidget {
 
 class _LoginState extends State<Login> {
   final user = TextEditingController(), pass = TextEditingController();
-  final full = TextEditingController();
+  final full = TextEditingController(), gmail = TextEditingController();
   bool signUp = false, hide = true, busy = false;
 
   Future<void> submit() async {
     final u = user.text.trim().toLowerCase();
-    final isEmail = u.contains('@');
+    final mail = gmail.text.trim().toLowerCase();
+    final isEmail = !signUp && u.contains('@');
     if (!isEmail && !RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u)) {
-      return toast(context, tr('اكتب بريداً، أو يوزر من 3 إلى 20 حرفاً لاتينياً أو رقماً أو _'));
+      return toast(context, signUp
+          ? tr('اليوزر من 3 إلى 20 حرفاً لاتينياً أو رقماً أو _')
+          : tr('اكتب بريداً، أو يوزر من 3 إلى 20 حرفاً لاتينياً أو رقماً أو _'));
+    }
+    if (signUp && !RegExp(r'^[a-z0-9.+]+@gmail\.com$').hasMatch(mail)) {
+      return toast(context, tr('اكتب بريد Gmail صحيحاً'));
     }
     if (pass.text.length < 6) return toast(context, tr('كلمة المرور 6 أحرف على الأقل'));
-    final email = isEmail ? u : '${u}${userDomain}';
     setState(() => busy = true);
+    var email = mail;
     try {
       if (signUp) {
-        if (!await allowed(text: '${u.split('@').first} ${full.text.trim()}')) throw AuthException(blocked);
-        await db.auth.signUp(email: email, password: pass.text, data: {'name': full.text.trim().isEmpty ? u.split('@').first : full.text.trim()});
+        final name = full.text.trim().isEmpty ? u : full.text.trim();
+        if (!await allowed(text: '$u ${full.text.trim()}')) throw AuthException(blocked);
+        final res = await db.auth.signUp(email: email, password: pass.text, data: {'name': name, 'username': u});
+        // دون جلسة يعني أن Supabase أرسل رمز تأكيد إلى البريد
+        if (res.session == null && mounted) {
+          if (res.user?.identities?.isEmpty ?? false) {
+            toast(context, tr('هذا البريد مسجل من قبل'));
+          } else {
+            go(context, ConfirmEmail(email));
+          }
+        }
       } else {
+        email = isEmail
+            ? u
+            : await db.rpc('email_for_login', params: {'uname': u, 'pw': pass.text}) as String? ?? '$u$userDomain';
         await db.auth.signInWithPassword(email: email, password: pass.text);
       }
-    } on AuthException catch (e) {
-      if (mounted) {
-        toast(
-            context,
-            e.message.contains('Invalid login')
-                ? tr('اسم المستخدم أو كلمة المرور غير صحيحة')
-                : e.message.contains('already registered') || e.message.contains('Database error')
-                    ? tr('اسم المستخدم محجوز')
-                    : e.message);
+    } catch (e) {
+      if (!mounted) return;
+      if (e is AuthException && e.message.contains('Email not confirmed')) {
+        try {
+          await db.auth.resend(type: OtpType.signup, email: email);
+        } catch (_) {}
+        if (mounted) go(context, ConfirmEmail(email));
+      } else {
+        toast(context, authError(e));
       }
     }
     if (mounted) setState(() => busy = false);
   }
 
+  Future<void> google() async {
+    try {
+      await signInWithGoogle();
+    } catch (e) {
+      if (mounted) toast(context, authError(e));
+    }
+  }
+
+  InputDecoration field(String label, IconData icon, {String? hint, Widget? suffix}) {
+    OutlineInputBorder line(Color c, [double w = 1]) =>
+        OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: c, width: w));
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      prefixIcon: Icon(icon),
+      suffixIcon: suffix,
+      fillColor: night,
+      enabledBorder: line(violet.withOpacity(0.18)),
+      focusedBorder: line(violet, 1.6),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Center(
+  Widget build(BuildContext context) {
+    const gap = SizedBox(height: 12);
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 400),
               child: Column(children: [
-                const ZoneMark(110),
-                const SizedBox(height: 8),
                 const LanguagePicker(),
-                const SizedBox(height: 8),
-                Text('zone chat', textDirection: TextDirection.ltr, style: GoogleFonts.righteous(fontSize: 34)),
                 const SizedBox(height: 20),
+                const ZoneMark(84),
+                const SizedBox(height: 8),
+                Text('zone chat', textDirection: TextDirection.ltr, style: GoogleFonts.righteous(fontSize: 30)),
+                const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                      color: panel.withOpacity(0.55),
+                      color: panel,
                       borderRadius: BorderRadius.circular(28),
-                      border: Border.all(color: violet.withOpacity(0.35))),
+                      border: Border.all(color: violet.withOpacity(0.25))),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     SegmentedButton<bool>(
+                      showSelectedIcon: false,
                       segments: [
                         ButtonSegment(value: false, label: Text(tr('دخول'))),
                         ButtonSegment(value: true, label: Text(tr('حساب جديد'))),
@@ -217,32 +263,41 @@ class _LoginState extends State<Login> {
                       selected: {signUp},
                       onSelectionChanged: (v) => setState(() => signUp = v.first),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
                     if (signUp) ...[
                       TextField(
                           controller: full,
-                          decoration: InputDecoration(labelText: tr('الاسم'), prefixIcon: Icon(Icons.badge))),
-                      const SizedBox(height: 12),
+                          textInputAction: TextInputAction.next,
+                          decoration: field(tr('الاسم'), Icons.badge_outlined)),
+                      gap,
                     ],
                     TextField(
                       controller: user,
                       textDirection: TextDirection.ltr,
                       textInputAction: TextInputAction.next,
-                      decoration: InputDecoration(
-                        labelText: tr('اليوزر أو البريد'),
-                        prefixIcon: const Icon(Icons.alternate_email),
-                      ),
+                      decoration: field(signUp ? tr('اليوزر') : tr('اليوزر أو البريد'), Icons.alternate_email),
                     ),
-                    const SizedBox(height: 12),
+                    gap,
+                    if (signUp) ...[
+                      TextField(
+                        controller: gmail,
+                        textDirection: TextDirection.ltr,
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.email],
+                        decoration: field('Gmail', Icons.email_outlined, hint: 'name@gmail.com'),
+                      ),
+                      gap,
+                    ],
                     TextField(
                       controller: pass,
                       obscureText: hide,
                       textDirection: TextDirection.ltr,
                       onSubmitted: (_) => submit(),
-                      decoration: InputDecoration(
-                        labelText: tr('كلمة المرور'),
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
+                      decoration: field(
+                        tr('كلمة المرور'),
+                        Icons.lock_outline,
+                        suffix: IconButton(
                           tooltip: tr('إظهار كلمة المرور'),
                           icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
                           onPressed: () => setState(() => hide = !hide),
@@ -250,13 +305,41 @@ class _LoginState extends State<Login> {
                       ),
                     ),
                     if (!signUp)
-                      TextButton(
-                          onPressed: () => go(context, ResetPassword(user.text.trim())),
-                          child: Text(tr('نسيت كلمة المرور؟'))),
-                    const SizedBox(height: 12),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: TextButton(
+                            onPressed: () => go(context, ResetPassword(user.text.trim())),
+                            child: Text(tr('نسيت كلمة المرور؟'))),
+                      ),
+                    SizedBox(height: signUp ? 20 : 8),
                     FilledButton(
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: shape),
                       onPressed: busy ? null : submit,
                       child: Text(busy ? tr('لحظة...') : signUp ? tr('إنشاء الحساب') : tr('دخول')),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Row(children: [
+                        const Expanded(child: Divider()),
+                        Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(tr('أو'))),
+                        const Expanded(child: Divider()),
+                      ]),
+                    ),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(50),
+                          shape: shape,
+                          backgroundColor: Colors.white,
+                          foregroundColor: const Color(0xFF1F1F1F),
+                          side: const BorderSide(color: Color(0xFF747775))),
+                      onPressed: busy ? null : google,
+                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        // الشعار الرسمي من Google يوضع في assets/google.png
+                        Image.asset('assets/google.png',
+                            width: 20, height: 20, errorBuilder: (_, __, ___) => const SizedBox()),
+                        const SizedBox(width: 10),
+                        Flexible(child: Text(tr('المتابعة باستخدام Google'))),
+                      ]),
                     ),
                   ]),
                 ),
@@ -264,6 +347,68 @@ class _LoginState extends State<Login> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// رسالة مفهومة بدل نص الخطأ القادم من الخادم
+String authError(Object e) {
+  final m = e is AuthException ? e.message : e is PostgrestException ? e.message : '$e';
+  if (m.contains('Invalid login')) return tr('اسم المستخدم أو كلمة المرور غير صحيحة');
+  if (m.contains('already registered')) return tr('هذا البريد مسجل من قبل');
+  if (m.contains('Database error')) return tr('اسم المستخدم محجوز');
+  if (m.contains('rate limit') || m.contains('security purposes') || m.contains('too many tries')) {
+    return tr('محاولات كثيرة، انتظر قليلاً ثم أعد المحاولة');
+  }
+  if (m.contains('Token has expired')) return tr('الرمز خاطئ أو منتهي الصلاحية');
+  return m;
+}
+
+/// إدخال الرمز المرسل إلى Gmail لتأكيد الحساب الجديد
+class ConfirmEmail extends StatefulWidget {
+  final String email;
+  const ConfirmEmail(this.email, {super.key});
+  @override
+  State<ConfirmEmail> createState() => _ConfirmEmailState();
+}
+
+class _ConfirmEmailState extends State<ConfirmEmail> {
+  final code = TextEditingController();
+
+  Future<void> confirm() async {
+    try {
+      await db.auth.verifyOTP(type: OtpType.signup, email: widget.email, token: code.text.trim());
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) toast(context, authError(e));
+    }
+  }
+
+  Future<void> resend() async {
+    try {
+      await db.auth.resend(type: OtpType.signup, email: widget.email);
+      if (mounted) toast(context, tr('أرسلنا رمزاً جديداً'));
+    } catch (e) {
+      if (mounted) toast(context, authError(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(tr('تأكيد البريد'))),
+        body: ListView(padding: const EdgeInsets.all(24), children: [
+          Text(tr('أرسلنا رمزاً إلى {0}، تحقق أيضاً من البريد غير المرغوب', [widget.email])),
+          const SizedBox(height: 16),
+          TextField(
+              controller: code,
+              keyboardType: TextInputType.number,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(labelText: tr('الرمز'))),
+          const SizedBox(height: 20),
+          Busy(action: confirm, builder: (tap, busy) => FilledButton(onPressed: tap, child: busy ? spinner : Text(tr('تأكيد')))),
+          Busy(action: resend, builder: (tap, busy) => TextButton(onPressed: tap, child: Text(tr('إعادة إرسال الرمز')))),
+        ]),
       );
 }
 
@@ -298,7 +443,16 @@ class _ResetPasswordState extends State<ResetPassword> {
       toast(context, tr('تم تغيير كلمة المرور'));
       Navigator.pop(context);
     } catch (err) {
-      if (mounted) toast(context, err is AuthException ? err.message : '${err}');
+      if (mounted) toast(context, authError(err));
+    }
+  }
+
+  Future<void> resend() async {
+    try {
+      await db.auth.resetPasswordForEmail(email.text.trim().toLowerCase());
+      if (mounted) toast(context, tr('أرسلنا رمزاً جديداً'));
+    } catch (e) {
+      if (mounted) toast(context, authError(e));
     }
   }
 
@@ -320,6 +474,8 @@ class _ResetPasswordState extends State<ResetPassword> {
               action: submit,
               builder: (tap, busy) =>
                   FilledButton(onPressed: tap, child: busy ? spinner : Text(sent ? tr('تغيير') : tr('إرسال الرمز')))),
+          if (sent && !verified)
+            Busy(action: resend, builder: (tap, busy) => TextButton(onPressed: tap, child: Text(tr('إعادة إرسال الرمز')))),
         ]),
       );
 }
