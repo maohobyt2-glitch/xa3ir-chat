@@ -412,6 +412,67 @@ class _ConfirmEmailState extends State<ConfirmEmail> {
       );
 }
 
+/// سحب قصير محدود للرد، ثم تعود الرسالة إلى مكانها
+class SwipeReply extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onReply;
+  const SwipeReply({super.key, required this.child, required this.onReply});
+  @override
+  State<SwipeReply> createState() => _SwipeReplyState();
+}
+
+class _SwipeReplyState extends State<SwipeReply> {
+  static const limit = 64.0, trigger = 44.0;
+  double dx = 0;
+  bool dragging = false;
+
+  void update(DragUpdateDetails d) {
+    final before = dx.abs();
+    setState(() {
+      dragging = true;
+      dx = (dx + d.delta.dx * 0.6).clamp(-limit, limit).toDouble();
+    });
+    // اهتزاز خفيف عند بلوغ مسافة الرد
+    if (before < trigger && dx.abs() >= trigger) HapticFeedback.selectionClick();
+  }
+
+  void release({bool reply = true}) {
+    if (reply && dx.abs() >= trigger) widget.onReply();
+    setState(() {
+      dragging = false;
+      dx = 0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragUpdate: update,
+        onHorizontalDragEnd: (_) => release(),
+        onHorizontalDragCancel: () => release(reply: false),
+        child: Stack(children: [
+          if (dx != 0)
+            Positioned.fill(
+              child: Align(
+                alignment: dx > 0 ? Alignment.centerLeft : Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Opacity(
+                      opacity: (dx.abs() / trigger).clamp(0, 1).toDouble(),
+                      child: const Icon(Icons.reply, color: mint)),
+                ),
+              ),
+            ),
+          AnimatedContainer(
+            duration: Duration(milliseconds: dragging ? 0 : 180),
+            curve: Curves.easeOut,
+            transform: Matrix4.translationValues(dx, 0, 0),
+            child: widget.child,
+          ),
+        ]),
+      );
+}
+
 class ResetPassword extends StatefulWidget {
   final String start;
   const ResetPassword(this.start, {super.key});
@@ -1237,14 +1298,9 @@ class _ChatState extends State<Chat> {
                     reverse: true,
                     itemCount: m.length,
                     // اسحب الرسالة للرد عليها
-                    itemBuilder: (_, i) => Dismissible(
+                    itemBuilder: (_, i) => SwipeReply(
                       key: ValueKey('reply-${m[i]['id']}'),
-                      dismissThresholds: const {DismissDirection.startToEnd: .2, DismissDirection.endToStart: .2},
-                      background: const Icon(Icons.reply, color: mint),
-                      confirmDismiss: (_) async {
-                        startReply(m[i]);
-                        return false;
-                      },
+                      onReply: () => startReply(m[i]),
                       child: Align(
                         alignment: m[i]['sender'] == me
                             ? AlignmentDirectional.centerStart
