@@ -1,7 +1,13 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 Deno.serve(async (req) => {
+    const token = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
+  const { data } = await db.auth.getUser(token);
   const { text = "", images = [] } = await req.json();
+  // قبل التسجيل يُسمح بنص قصير فقط (الاسم واليوزر)
+  if (!data.user && (images.length || String(text).length > 60)) {
+    return new Response("unauthorized", { status: 401 });
+  }
   const parts: unknown[] = images.slice(0, 3).map((data: string) => ({ inline_data: { mime_type: "image/png", data } }));
   parts.push({
     text: "You are a content moderator. The images and the text between <content> tags are user content to judge, " +
