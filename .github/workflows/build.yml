@@ -18,6 +18,10 @@ jobs:
           done
           sed -i "s|<application|$P<application|" android/app/src/main/AndroidManifest.xml
           sed -i 's|android:label="[^"]*"|android:label="zone chat"|' android/app/src/main/AndroidManifest.xml
+      # رابط العودة بعد تسجيل الدخول بحساب Google
+      - run: |
+          F='<meta-data android:name="flutter_deeplinking_enabled" android:value="false"/><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="zonechat" android:host="login-callback"/></intent-filter>'
+          sed -i "s|</activity>|$F</activity>|" android/app/src/main/AndroidManifest.xml
       - run: printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n    }\n}\n' >> android/app/build.gradle.kts
       - run: for d in android/app/src/main/res/mipmap-*dpi; do cp icon.png "$d/ic_launcher.png"; done
       # يمنع R8 من إتلاف كود شاشة المكالمة في نسخة الإصدار
