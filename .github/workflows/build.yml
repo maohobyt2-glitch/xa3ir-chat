@@ -10,7 +10,25 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: subosito/flutter-action@v2
         with: { channel: stable }
+      # فحص المفتاح قبل البناء، حتى لا ننتظر 8 دقائق ثم يفشل التوقيع
+      - name: Check keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$KEYSTORE_BASE64" ] || fail "السر KEYSTORE_BASE64 غير موجود"
+          [ -n "$KEYSTORE_PASSWORD" ] || fail "السر KEYSTORE_PASSWORD غير موجود"
+          echo "$KEYSTORE_BASE64" | base64 -d -i > "$RUNNER_TEMP/release.keystore" || fail "KEYSTORE_BASE64 تالف، انسخه من جديد"
+          keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass:env KEYSTORE_PASSWORD -alias "${KEY_ALIAS:-zonechat}" \
+            || fail "تعذر فتح المفتاح: تحقق من KEYSTORE_PASSWORD و KEY_ALIAS و KEYSTORE_BASE64"
       - run: flutter create --project-name xa3ir_chat --platforms=android .
+      # اسم الحزمة الذي يظهر في APKPure
+      - name: Set package name
+        run: |
+          sed -i 's|applicationId = "[^"]*"|applicationId = "com.xa3ir.zonechat"|' android/app/build.gradle.kts
+          grep -q 'applicationId = "com.xa3ir.zonechat"' android/app/build.gradle.kts
       - run: |
           P=""
           for n in INTERNET RECORD_AUDIO CAMERA MODIFY_AUDIO_SETTINGS ACCESS_NETWORK_STATE BLUETOOTH_CONNECT REQUEST_IGNORE_BATTERY_OPTIMIZATIONS; do
@@ -27,21 +45,20 @@ jobs:
       # يمنع R8 من إتلاف كود شاشة المكالمة في نسخة الإصدار
       - run: echo '-keep class com.hiennv.flutter_callkit_incoming.** { *; }' >> android/app/proguard-rules.pro
       - run: flutter build apk --release --build-number=${{ github.run_number }}
-      # توقيع التطبيق بمفتاحك الثابت حتى تُثبَّت التحديثات فوق النسخة القديمة
-      - env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      # توقيع التطبيق بمفتاحك الثابت
+      - name: Sign APK
+        env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
-            echo "::error::أضف KEYSTORE_BASE64 و KEYSTORE_PASSWORD في Settings > Secrets and variables > Actions"
-            exit 1
-          fi
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/key.jks"
+          export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
           SIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
           APK=build/app/outputs/flutter-apk/app-release.apk
-          "$SIGNER" sign --ks "$RUNNER_TEMP/key.jks" --ks-key-alias zonechat --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD "$APK"
+          "$SIGNER" sign --ks "$RUNNER_TEMP/release.keystore" --ks-key-alias "${KEY_ALIAS:-zonechat}" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD "$APK"
           "$SIGNER" verify --print-certs "$APK"
-          rm "$RUNNER_TEMP/key.jks"
+          rm "$RUNNER_TEMP/release.keystore"
       - uses: actions/upload-artifact@v4
         with:
           name: apk
